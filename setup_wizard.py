@@ -205,8 +205,12 @@ def configure_provider(root, *, force=False, interactive=None, input_fn=None,
         return "created-default"
 
     out("")
-    out("Local_4gent first-time setup")
-    out("-----------------------------")
+    if had_env:
+        out("Local_4gent provider setup")
+        out("----------------------------")
+    else:
+        out("Local_4gent first-time setup")
+        out("-----------------------------")
     if had_env:
         out("Updating .env for the provider you choose; other keys stay unchanged.")
     else:
@@ -481,7 +485,10 @@ def install_l4g_shim(project_root=PROJECT_ROOT, *, bin_dir=None, read_path=None,
         conflict=conflict,
     )
 
-    if changed or path_added or warning or conflict:
+    # Keep later launches quiet when everything is already in place. A
+    # pre-existing l4g conflict is reported on the run that installs/updates
+    # the shim (or PATH), not on every subsequent start.
+    if changed or path_added or warning or (conflict and not already_on_path):
         if changed:
             out(f"Installed the l4g command: {shim_path}")
         if path_added:

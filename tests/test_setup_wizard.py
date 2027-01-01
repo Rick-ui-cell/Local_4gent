@@ -483,6 +483,16 @@ class InstallShimTests(unittest.TestCase):
         self.assertEqual(result.conflict, str(other / "l4g.cmd"))
         self.assertTrue(any("Another l4g command" in line for line in out))
 
+        out2 = []
+        with patch.dict(os.environ, {"PATH": str(other)}):
+            second = sw.install_l4g_shim(
+                self.project, bin_dir=self.bin_dir, read_path=read_path, write_path=write_path,
+                detect_conflict=True, out=out2.append,
+            )
+        self.assertTrue(second.installed)
+        self.assertEqual(second.conflict, str(other / "l4g.cmd"))
+        self.assertEqual(out2, [])
+
 
 @unittest.skipUnless(os.name == "nt", "generated l4g shim uses cmd.exe")
 class ShimExecutionTests(unittest.TestCase):
