@@ -103,8 +103,38 @@ already open before setup keep their old PATH, so open a fresh one.
   that instead; the installer prints a warning if it finds one.
 - Moved the project folder? Double-click `Local_4gent.bat` once in the new
   location to refresh the `l4g` command.
-- To remove the command, delete `%LOCALAPPDATA%\Local_4gent\bin\l4g.cmd` and
-  remove that folder from your user PATH in Windows Environment Variables.
+- To remove the command, its PATH entry and optionally local files, use
+  `Uninstall.bat` (see [Uninstall](#uninstall)).
+
+### Uninstall
+
+Double-click **`Uninstall.bat`** in the project folder. It runs with the system
+Python (not `.venv`) and:
+
+- removes the generated `l4g.cmd` command and its folder from your user PATH
+  (an unrelated file at that path is left untouched and reported);
+- asks whether to delete `.venv` to free disk space;
+- lists the private local data it found (`.env`, `state/`, browser profiles,
+  screenshots, traces, `memory_store.json`), and deletes it only if you type
+  `DELETE`;
+- keeps the project folder itself, so you can delete it manually after saving
+  anything you still need.
+
+If you enabled the optional startup task separately, remove it first with
+`l4g --uninstall-startup` (or
+`.\.venv\Scripts\python.exe agent.py --uninstall-startup`). The installer
+itself never creates logon tasks.
+
+If Python is not found, `Uninstall.bat` prints the manual steps: delete
+`%LOCALAPPDATA%\Local_4gent\bin\l4g.cmd`, remove
+`%LOCALAPPDATA%\Local_4gent\bin` from your user PATH in Windows Environment
+Variables, and delete the project folder.
+
+Advanced terminal equivalent (run with a Python outside the project `.venv`):
+
+```powershell
+py -3 setup_wizard.py --uninstall
+```
 
 ### First-run provider choices
 
@@ -296,7 +326,8 @@ defaulting to `Rick-ui-cell`. Override the credit with
 | Path | Purpose |
 | --- | --- |
 | `Local_4gent.bat` | Windows one-click first-run setup and launcher |
-| `setup_wizard.py` | Standard-library helper: dependencies, `.env` prompt, `l4g` command and user PATH |
+| `Uninstall.bat` | Windows one-click uninstaller: `l4g` command, PATH entry, optional `.venv` and local data |
+| `setup_wizard.py` | Standard-library helper: dependencies, `.env` prompt, `l4g` command, user PATH and uninstaller |
 | `agent.py` | Interactive CLI/TUI frontend and approval flow |
 | `harness/` | Agent loop, providers, context, permissions, state, memory, daemon, evaluation |
 | `tools.py`, `desktop_tools.py`, `file_tools.py`, `office_tools.py`, `system_tools.py` | Tool implementations |

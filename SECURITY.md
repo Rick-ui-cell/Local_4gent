@@ -22,6 +22,10 @@ mitigation. You can replace secrets with obvious placeholders.
 - The installer adds `%LOCALAPPDATA%\Local_4gent\bin` to the per-user `PATH` so
   the `l4g` command works. It does not request administrator rights, install a
   logon task or overwrite an unrelated `l4g` command.
+- `Uninstall.bat` removes only the `l4g.cmd` carrying the installer's marker and
+  its PATH entry. `.venv` is deleted only when confirmed, and local data is
+  deleted only after typing `DELETE`; the project folder is left in place for
+  manual removal.
 - `.env`, `state/`, `browser_profile/`, `chrome_profile/`, `screenshots/`,
   `traces/` and `*.log` are gitignored. Never commit them.
 - Rotate any key that was ever posted in chat, a screenshot, a commit or a log.

@@ -62,6 +62,11 @@ skip pip when the installed packages already satisfy `requirements.txt`. The
 first-run provider-key prompt is hidden and accepts Ctrl+V paste on Windows
 (each pasted character is shown as `*`, never the key itself).
 
+`Uninstall.bat` reverses the setup: it removes the generated `l4g.cmd` and its
+user PATH entry, asks before deleting `.venv`, and deletes local data
+(`.env`, `state/`, browser profiles, screenshots, traces) only after you type
+`DELETE`. The project folder itself is left for manual removal.
+
 ### Terminal appearance
 
 The startup banner uses the Rebecca ASCII artwork in

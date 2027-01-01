@@ -534,6 +534,28 @@ class PathTests(unittest.TestCase):
                 self.assertFalse(changed)
                 self.assertEqual(updated, original)
 
+    def test_remove_path_entry_removes_matching_entries_and_preserves_others(self):
+        for original in (
+            r"C:\Tools\L4G;C:\Windows",
+            r"C:\Windows;c:\tools\l4g\\",
+            r'C:\Windows;"C:\Tools\L4G"',
+            r"C:\Tools\L4G;C:\Windows;C:\Tools\L4G",
+        ):
+            with self.subTest(original=original):
+                updated, changed = sw.remove_path_entry(original, r"C:\Tools\L4G")
+                self.assertTrue(changed)
+                self.assertEqual(updated, r"C:\Windows")
+
+    def test_remove_path_entry_no_match_and_only_entry(self):
+        original = r"C:\Windows;C:\Program Files\Git\cmd"
+        updated, changed = sw.remove_path_entry(original, r"C:\Tools\L4G")
+        self.assertFalse(changed)
+        self.assertEqual(updated, original)
+
+        updated, changed = sw.remove_path_entry(r"C:\Tools\L4G", r"C:\Tools\L4G")
+        self.assertTrue(changed)
+        self.assertEqual(updated, "")
+
 
 class InstallShimTests(unittest.TestCase):
     def setUp(self):
@@ -674,6 +696,292 @@ class InstallShimTests(unittest.TestCase):
         self.assertTrue(second.installed)
         self.assertEqual(second.conflict, str(other / "l4g.cmd"))
         self.assertEqual(out2, [])
+
+
+class UninstallTests(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.base = Path(self._tmp.name)
+        self.project = self.base / "Local_4gent"
+        self.project.mkdir()
+        (self.project / "agent.py").write_text("print('ok')\n", encoding="utf-8")
+        (self.project / "notes.txt").write_text("keep me\n", encoding="utf-8")
+        self.venv = self.project / ".venv"
+        (self.venv / "Scripts").mkdir(parents=True)
+        (self.venv / "Scripts" / "python.exe").write_bytes(b"fake")
+        self.bin_dir = self.base / "LocalAppData" / "Local_4gent" / "bin"
+        self.bin_dir.mkdir(parents=True)
+        self.shim = self.bin_dir / "l4g.cmd"
+        self.shim.write_text(sw.build_l4g_shim(self.project), encoding="utf-8", newline="")
+        self.path_state = {"path": r"C:\Windows;" + str(self.bin_dir), "writes": []}
+        (self.project / ".env").write_text(
+            "LOCAL_4GENT_PROVIDER=groq\nGROQ_API_KEY=placeholder-secret-value\n",
+            encoding="utf-8",
+        )
+        (self.project / "state").mkdir()
+        (self.project / "state" / "local_4gent.sqlite3").write_text("fake db", encoding="utf-8")
+        (self.project / "browser_profile").mkdir()
+        (self.project / "browser_profile" / "cookie").write_text("fake cookie", encoding="utf-8")
+
+    def tearDown(self):
+        self._tmp.cleanup()
+
+    def read_path(self):
+        return self.path_state["path"]
+
+    def write_path(self, value):
+        self.path_state["path"] = value
+        self.path_state["writes"].append(value)
+
+    def run_uninstall(self, answers=(), **kwargs):
+        source = iter(answers)
+        out = []
+        options = {
+            "bin_dir": self.bin_dir,
+            "read_path": self.read_path,
+            "write_path": self.write_path,
+            "interactive": True,
+            "out": out.append,
+        }
+        options.update(kwargs)
+        if "input_fn" not in options:
+            options["input_fn"] = lambda _prompt: next(source)
+        result = sw.uninstall(self.project, **options)
+        return result, out
+
+    def test_removes_shim_path_venv_and_keeps_data_by_default(self):
+        result, out = self.run_uninstall(["", "yes"])
+        self.assertTrue(result.shim_removed)
+        self.assertTrue(result.path_changed)
+        self.assertTrue(result.venv_removed)
+        self.assertFalse(result.data_removed)
+        self.assertEqual(result.warnings, [])
+        self.assertFalse(self.shim.exists())
+        self.assertFalse(self.venv.exists())
+        self.assertFalse(self.bin_dir.exists())
+        self.assertFalse(self.bin_dir.parent.exists())
+        self.assertEqual(self.path_state["path"], r"C:\Windows")
+        self.assertEqual(self.path_state["writes"], [r"C:\Windows"])
+        self.assertTrue((self.project / ".env").is_file())
+        self.assertTrue((self.project / "state" / "local_4gent.sqlite3").is_file())
+        self.assertTrue((self.project / "browser_profile" / "cookie").is_file())
+        self.assertTrue((self.project / "notes.txt").is_file())
+        displayed = "\n".join(out)
+        self.assertNotIn("placeholder-secret-value", displayed)
+        self.assertIn("Keeping local data.", displayed)
+        self.assertIn("The project folder was not deleted", displayed)
+
+    def test_keeps_venv_when_answered_no_and_deletes_data_after_delete(self):
+        for name in ("chrome_profile", "screenshots", "traces"):
+            (self.project / name).mkdir()
+            (self.project / name / "item.txt").write_text("fake", encoding="utf-8")
+        (self.project / "memory_store.json").write_text("{}", encoding="utf-8")
+        result, out = self.run_uninstall(["no", "  delete  "])
+        self.assertTrue(result.shim_removed)
+        self.assertFalse(result.venv_removed)
+        self.assertTrue(result.data_removed)
+        self.assertTrue(self.venv.is_dir())
+        for name in (".env", "state", "browser_profile", "chrome_profile",
+                     "screenshots", "traces", "memory_store.json"):
+            self.assertFalse((self.project / name).exists(), name)
+        self.assertTrue((self.project / "notes.txt").is_file())
+        self.assertTrue((self.project / "agent.py").is_file())
+        self.assertNotIn("placeholder-secret-value", "\n".join(out))
+
+    def test_data_is_kept_unless_exact_delete_is_typed(self):
+        result, out = self.run_uninstall(["n", "delete now"])
+        self.assertFalse(result.data_removed)
+        self.assertTrue((self.project / ".env").is_file())
+        self.assertTrue((self.project / "state").is_dir())
+        self.assertIn("Keeping local data.", out)
+
+    def test_cancel_on_eof_changes_nothing(self):
+        def closed_input(_prompt):
+            raise EOFError
+
+        result, out = self.run_uninstall(input_fn=closed_input)
+        self.assertTrue(result.cancelled)
+        self.assertTrue(self.shim.is_file())
+        self.assertEqual(self.path_state["path"], r"C:\Windows;" + str(self.bin_dir))
+        self.assertEqual(self.path_state["writes"], [])
+        self.assertTrue(self.venv.is_dir())
+        self.assertTrue((self.project / ".env").is_file())
+        self.assertIn("Uninstall cancelled. Nothing was changed.", out)
+
+    def test_invalid_yes_no_answer_reprompts(self):
+        result, out = self.run_uninstall(["maybe", "n", ""])
+        self.assertFalse(result.venv_removed)
+        self.assertTrue(self.venv.is_dir())
+        self.assertIn("Please answer y or n.", out)
+
+    def test_unrelated_l4g_file_is_left_unchanged_and_warns(self):
+        original = b"@echo off\r\necho my own command\r\n"
+        self.shim.write_bytes(original)
+        result, out = self.run_uninstall(["n", ""])
+        self.assertFalse(result.shim_removed)
+        self.assertEqual(result.shim_left_unchanged, str(self.shim))
+        self.assertEqual(self.shim.read_bytes(), original)
+        self.assertTrue(result.path_changed)
+        self.assertEqual(self.path_state["path"], r"C:\Windows")
+        self.assertTrue(any("left unchanged" in warning for warning in result.warnings))
+        self.assertTrue(any("left unchanged" in line for line in out))
+
+    def test_venv_removal_failure_is_reported_and_other_steps_continue(self):
+        original_remove = sw._remove_tree
+
+        def fake_remove(path):
+            if Path(path).name == ".venv":
+                raise OSError("file is in use")
+            return original_remove(path)
+
+        with patch.object(sw, "_remove_tree", fake_remove):
+            result, out = self.run_uninstall(["", "DELETE"])
+        self.assertFalse(result.venv_removed)
+        self.assertTrue(self.venv.is_dir())
+        self.assertTrue(result.shim_removed)
+        self.assertTrue(result.data_removed)
+        self.assertTrue(any("file is in use" in warning for warning in result.warnings))
+        self.assertTrue(any("Uninstall.bat" in warning for warning in result.warnings))
+
+    def test_running_from_project_venv_leaves_venv_and_warns(self):
+        with patch.object(sw.sys, "prefix", str(self.venv)):
+            result, out = self.run_uninstall([""])
+        self.assertFalse(result.venv_removed)
+        self.assertTrue(self.venv.is_dir())
+        self.assertTrue(result.shim_removed)
+        self.assertTrue(any(".venv" in warning and "in use" in warning for warning in result.warnings))
+        self.assertIn("WARNING", "\n".join(out))
+
+    def test_path_write_failure_warns_but_shim_is_removed(self):
+        def failing_write(_value):
+            raise OSError("registry denied")
+
+        result, out = self.run_uninstall(["n", ""], write_path=failing_write)
+        self.assertTrue(result.shim_removed)
+        self.assertFalse(result.path_changed)
+        self.assertEqual(self.path_state["path"], r"C:\Windows;" + str(self.bin_dir))
+        self.assertTrue(any("registry denied" in warning for warning in result.warnings))
+
+    def test_noninteractive_removes_only_shim_and_path(self):
+        def unexpected_prompt(_prompt):
+            raise AssertionError("non-interactive uninstall must not prompt")
+
+        result, out = self.run_uninstall(
+            interactive=False, input_fn=unexpected_prompt,
+        )
+        self.assertTrue(result.shim_removed)
+        self.assertTrue(result.path_changed)
+        self.assertFalse(result.venv_removed)
+        self.assertFalse(result.data_removed)
+        self.assertTrue(self.venv.is_dir())
+        self.assertTrue((self.project / ".env").is_file())
+        self.assertIn("No interactive terminal detected", "\n".join(out))
+
+    def test_not_installed_needs_no_prompts(self):
+        shutil.rmtree(self.venv)
+        for name in (".env", "state", "browser_profile"):
+            target = self.project / name
+            if target.is_dir():
+                shutil.rmtree(target)
+            else:
+                target.unlink()
+        self.shim.unlink()
+        self.path_state["path"] = r"C:\Windows"
+
+        def unexpected_prompt(_prompt):
+            raise AssertionError("nothing to ask about")
+
+        result, out = self.run_uninstall(input_fn=unexpected_prompt)
+        self.assertFalse(result.shim_removed)
+        self.assertFalse(result.path_changed)
+        self.assertEqual(result.warnings, [])
+        self.assertEqual(self.path_state["writes"], [])
+        displayed = "\n".join(out)
+        self.assertIn("was not installed", displayed)
+        self.assertIn("was not on your user PATH", displayed)
+
+    def test_bin_folder_with_other_files_is_not_removed(self):
+        other = self.bin_dir / "other.txt"
+        other.write_text("keep\n", encoding="utf-8")
+        result, out = self.run_uninstall(["n", ""])
+        self.assertTrue(result.shim_removed)
+        self.assertTrue(self.bin_dir.is_dir())
+        self.assertTrue(other.is_file())
+        self.assertFalse(self.shim.exists())
+
+
+class UninstallBatchTests(unittest.TestCase):
+    def test_uninstall_bat_is_ascii_with_crlf_and_calls_wizard(self):
+        raw = (REPO_ROOT / "Uninstall.bat").read_bytes()
+        self.assertTrue(all(byte < 128 for byte in raw))
+        self.assertIn(b"\r\n", raw)
+        self.assertNotIn(b"\n", raw.replace(b"\r\n", b""))
+        text = raw.decode("ascii")
+        self.assertIn("setup_wizard.py", text)
+        self.assertIn("--uninstall", text)
+        self.assertNotIn(".venv\\Scripts\\python.exe", text)
+
+    @unittest.skipUnless(os.name == "nt", "Uninstall.bat uses cmd.exe")
+    def test_uninstall_bat_runs_wizard_with_system_python(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            (base / "Uninstall.bat").write_bytes((REPO_ROOT / "Uninstall.bat").read_bytes())
+            (base / "setup_wizard.py").write_text(
+                "import json, sys\n"
+                "from pathlib import Path\n"
+                "Path('wizard-args.json').write_text(json.dumps(sys.argv[1:]), encoding='utf-8')\n"
+                "print('placeholder wizard ran')\n",
+                encoding="utf-8",
+            )
+            env = os.environ.copy()
+            python_dir = str(Path(sys.executable).parent)
+            env["PATH"] = python_dir + os.pathsep + env.get("PATH", "")
+            proc = subprocess.run(
+                [os.environ.get("ComSpec", "cmd.exe"), "/d", "/c", str(base / "Uninstall.bat")],
+                cwd=str(base), env=env, stdin=subprocess.DEVNULL,
+                capture_output=True, text=True, timeout=60,
+            )
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+            args = json.loads((base / "wizard-args.json").read_text(encoding="utf-8"))
+            self.assertIn("--uninstall", args)
+            self.assertIn("placeholder wizard ran", proc.stdout)
+            self.assertIn("Done.", proc.stdout)
+
+
+class UninstallMainTests(unittest.TestCase):
+    class TtyBuffer(io.StringIO):
+        def isatty(self):
+            return True
+
+    def run_main(self, result):
+        captured = self.TtyBuffer()
+        with patch.object(sw, "uninstall", return_value=result) as called, \
+                patch.object(sw.sys, "stdin", SimpleNamespace(isatty=lambda: True)), \
+                contextlib.redirect_stdout(captured):
+            code = sw.main(["--uninstall"])
+        return code, captured.getvalue(), called
+
+    def test_main_dispatches_uninstall_and_maps_exit_codes(self):
+        cases = [
+            (SimpleNamespace(cancelled=False, warnings=[]), 0, "Uninstall complete."),
+            (SimpleNamespace(cancelled=False, warnings=["problem"]), 1, "finished with warnings"),
+            (SimpleNamespace(cancelled=True, warnings=[]), 2, ""),
+        ]
+        for result, expected_code, expected_text in cases:
+            with self.subTest(expected_code=expected_code):
+                code, output, called = self.run_main(result)
+                self.assertEqual(code, expected_code)
+                self.assertTrue(called.called)
+                if expected_text:
+                    self.assertIn(expected_text, output)
+
+    def test_main_requires_interactive_terminal(self):
+        captured = io.StringIO()
+        with patch.object(sw.sys, "stdin", SimpleNamespace(isatty=lambda: False)), \
+                contextlib.redirect_stdout(captured):
+            code = sw.main(["--uninstall"])
+        self.assertEqual(code, 1)
+        self.assertIn("needs an interactive terminal", captured.getvalue())
 
 
 @unittest.skipUnless(os.name == "nt", "generated l4g shim uses cmd.exe")
