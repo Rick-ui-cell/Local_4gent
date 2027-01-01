@@ -56,22 +56,29 @@ unattended permission profiles and bounded local memory.
    to `Documents\Local_4gent`).
 2. Double-click **`Local_4gent.bat`** in the extracted folder.
 
-The first run sets everything up:
+The first run in a folder sets everything up:
 
 - finds Python 3.11+ and creates a private `.venv` inside the project folder;
-- installs the dependencies from `requirements.txt` (this can take a few
-  minutes);
+- installs the dependencies from `requirements.txt` into that `.venv` (this can
+  take a few minutes; the exact `.venv` path is printed);
 - creates `.env` and asks which model provider you want. If you choose a cloud
-  provider, paste its API key when prompted: input is hidden, and the key is
-  saved only in the gitignored `.env` file. An existing `.env` is left
-  untouched;
+  provider, type or paste its API key with **Ctrl+V** when prompted: the input
+  stays hidden, pasted characters appear only as `*`, and the key is saved only
+  in the gitignored `.env` file. An existing `.env` is left untouched;
 - installs the `l4g` command (see below);
 - starts Local_4gent.
 
-On later runs, just double-click `Local_4gent.bat` again: setup is skipped,
-changed requirements are installed automatically, and the app launches
-directly. If anything fails, the window stays open with the error. Arguments
-are forwarded, so `Local_4gent.bat --ui-preview` works too.
+On later runs in the same folder, just double-click `Local_4gent.bat` again:
+installed dependencies are detected and pip is skipped (even when an older
+install did not write its setup marker), changed requirements are installed
+automatically, and the app launches directly. The GitHub ZIP does not include
+`.venv`, so each freshly extracted or copied folder installs dependencies once
+the first time you run it there. If anything fails, the window stays open with
+the error. Arguments are forwarded, so `Local_4gent.bat --ui-preview` works too.
+
+If Ctrl+V does not paste into the hidden prompt in your terminal, right-click
+to paste, or press Enter to skip the key, finish setup, and add the key to
+`.env` in Notepad later.
 
 No administrator rights, logon tasks, background services or silent software
 installs are added.
@@ -104,7 +111,7 @@ already open before setup keep their old PATH, so open a fresh one.
 | Choice | What you need |
 | --- | --- |
 | Local model server (default) | No API key; start a local OpenAI-compatible server at `http://127.0.0.1:8080/v1` before chatting (llama.cpp / Bonsai, LM Studio, vLLM) |
-| Groq / DeepSeek / Sarvam / Gemini / OpenAI | An API key for that provider; paste it at the hidden prompt |
+| Groq / DeepSeek / Sarvam / Gemini / OpenAI | An API key for that provider; type it or paste it with Ctrl+V at the hidden prompt (shown as `*`) |
 | Skip for now | Creates a default `.env`; edit it later |
 
 To change the provider or key later, edit `.env`, use `/model` inside the app,

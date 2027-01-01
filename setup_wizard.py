@@ -5,9 +5,11 @@ project's dependencies are installed. ``Local_4gent.bat`` calls it on every
 start:
 
 * install dependencies from ``requirements.txt`` into the active ``.venv``
-  when the file changes (first run only normally);
+  when the file changes (first run only normally), unless the packages are
+  already installed there;
 * create ``.env`` on first run and ask for a provider/API key with hidden
-  input, or leave an existing ``.env`` untouched;
+  input that supports masked Ctrl+V paste on Windows, or leave an existing
+  ``.env`` untouched;
 * install a per-user ``l4g`` command in
   ``%LOCALAPPDATA%\\Local_4gent\\bin`` and add that folder to the user PATH.
 
@@ -21,6 +23,7 @@ import argparse
 from dataclasses import dataclass
 import getpass
 import hashlib
+from importlib import metadata as importlib_metadata
 import json
 import ntpath
 import os
@@ -125,6 +128,114 @@ def update_env_values(text, updates):
     return "\n".join(output) + "\n"
 
 
+def _windows_read_key():
+    """Read one key from a Windows console, discarding special-key prefixes."""
+    import msvcrt
+
+    key = msvcrt.getwch()
+    if key in ("\x00", "\xe0"):
+        msvcrt.getwch()  # second code of an arrow/function key
+        return ""
+    return key
+
+
+def _read_windows_clipboard_text():
+    """Return Unicode text currently on the Windows clipboard, or ''."""
+    if os.name != "nt":
+        return ""
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        kernel32 = ctypes.windll.kernel32
+        user32.OpenClipboard.argtypes = [wintypes.HWND]
+        user32.OpenClipboard.restype = wintypes.BOOL
+        user32.GetClipboardData.argtypes = [wintypes.UINT]
+        user32.GetClipboardData.restype = wintypes.HANDLE
+        kernel32.GlobalLock.argtypes = [wintypes.HGLOBAL]
+        kernel32.GlobalLock.restype = wintypes.LPVOID
+        kernel32.GlobalUnlock.argtypes = [wintypes.HGLOBAL]
+        kernel32.GlobalUnlock.restype = wintypes.BOOL
+        user32.CloseClipboard.argtypes = []
+        user32.CloseClipboard.restype = wintypes.BOOL
+
+        cf_unicodetext = 13
+        if not user32.OpenClipboard(None):
+            return ""
+        try:
+            handle = user32.GetClipboardData(cf_unicodetext)
+            if not handle:
+                return ""
+            pointer = kernel32.GlobalLock(handle)
+            if not pointer:
+                return ""
+            try:
+                return ctypes.wstring_at(pointer)
+            finally:
+                kernel32.GlobalUnlock(handle)
+        finally:
+            user32.CloseClipboard()
+    except Exception:
+        return ""
+
+
+def _read_hidden_line(prompt, *, read_key=None, clipboard_reader=None, write=None):
+    """Read a single hidden line, supporting masked Ctrl+V paste on Windows.
+
+    The key is never echoed: each typed or pasted character prints ``*``.
+    Backspace removes the last character and Ctrl+C cancels setup.
+    """
+    if read_key is None:
+        read_key = _windows_read_key
+    if clipboard_reader is None:
+        clipboard_reader = _read_windows_clipboard_text
+    if write is None:
+        def write(text):
+            sys.stdout.write(text)
+            sys.stdout.flush()
+
+    write(prompt)
+    buffer = []
+    while True:
+        key = read_key()
+        if key in ("\r", "\n"):
+            write("\n")
+            return "".join(buffer)
+        if key == "\x03":
+            write("^C\n")
+            raise KeyboardInterrupt
+        if key in ("\x08", "\x7f"):
+            if buffer:
+                buffer.pop()
+                write("\b \b")
+            continue
+        if key == "\x15":  # Ctrl+U clears the hidden input
+            for _ in buffer:
+                write("\b \b")
+            buffer.clear()
+            continue
+        if key == "\x16":  # Ctrl+V pastes from the clipboard without echoing
+            pasted = (clipboard_reader() or "").strip()
+            if not pasted:
+                write("[clipboard empty] ")
+                continue
+            if any(char in pasted for char in "\r\n"):
+                write("[clipboard has multiple lines; copy one key] ")
+                continue
+            pasted = "".join(char for char in pasted[:4096] if ord(char) >= 32)
+            if not pasted:
+                write("[clipboard has no usable text] ")
+                continue
+            buffer.extend(pasted)
+            write("*" * len(pasted))
+            continue
+        if not key or ord(key[0]) < 32:
+            continue
+        buffer.extend(key)
+        write("*" * len(key))
+
+
 def _prompt_provider(input_fn, getpass_fn, out):
     """Ask for a provider and optional key. Return (provider, env_var, key) or None."""
     out("")
@@ -151,7 +262,7 @@ def _prompt_provider(input_fn, getpass_fn, out):
         return provider, env_var, ""
     for attempt in range(3):
         try:
-            key = getpass_fn(f"Paste {env_var} (hidden, blank to skip): ")
+            key = getpass_fn(f"Type or Ctrl+V {env_var} (hidden; blank to skip): ")
         except EOFError:
             key = ""
         key = (key or "").strip()
@@ -178,10 +289,12 @@ def configure_provider(root, *, force=False, interactive=None, input_fn=None,
     example_path = root / ENV_EXAMPLE_FILE
     had_env = env_path.exists()
     input_fn = input if input_fn is None else input_fn
-    getpass_fn = getpass.getpass if getpass_fn is None else getpass_fn
     if interactive is None:
         interactive = bool(getattr(sys.stdin, "isatty", lambda: False)()
                            and getattr(sys.stdout, "isatty", lambda: False)())
+    if getpass_fn is None:
+        # getpass() uses raw console reads that ignore Ctrl+V on Windows.
+        getpass_fn = _read_hidden_line if (os.name == "nt" and interactive) else getpass.getpass
 
     if had_env and not force:
         return "existing"
@@ -214,7 +327,8 @@ def configure_provider(root, *, force=False, interactive=None, input_fn=None,
     if had_env:
         out("Updating .env for the provider you choose; other keys stay unchanged.")
     else:
-        out("This writes only to the gitignored .env file. The key is typed hidden and never printed.")
+        out("This writes only to the gitignored .env file.")
+        out("The key is hidden while you type or press Ctrl+V, and is never printed.")
     selection = _prompt_provider(input_fn, getpass_fn, out)
     if selection is None:
         if had_env:
@@ -251,9 +365,52 @@ def _requirements_digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
+def _requirement_names(path):
+    """Return package names from requirements.txt (without versions/extras)."""
+    names = []
+    for raw in Path(path).read_text(encoding="utf-8").splitlines():
+        line = raw.split("#", 1)[0].strip()
+        if not line or line.startswith("-"):
+            continue
+        name = re.split(r"[<>=!~;\[\s@]", line, maxsplit=1)[0].strip()
+        if name:
+            names.append(name)
+    return list(dict.fromkeys(names))
+
+
+def _missing_requirements(names):
+    """Return requirement names not installed in the current Python environment."""
+    missing = []
+    for name in names:
+        try:
+            importlib_metadata.version(name)
+        except Exception:
+            missing.append(name)
+    return missing
+
+
+def _save_requirements_marker(marker, digest, out):
+    try:
+        _atomic_write_text(
+            marker,
+            json.dumps({"requirements_sha256": digest}, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        return True
+    except OSError as exc:
+        out(f"WARNING: Could not save the setup marker {marker}: {exc}")
+        return False
+
+
 def ensure_requirements(root=PROJECT_ROOT, *, python_exe=None, skip=False,
-                        runner=None, out=print):
-    """Install requirements.txt into the active environment when its hash changes."""
+                        runner=None, missing_checker=None, out=print):
+    """Install requirements.txt into the active environment when needed.
+
+    The marker records which requirements.txt hash was installed. If the
+    marker is missing (for example a copied or manually created .venv), the
+    installed package metadata is checked first so pip is skipped when every
+    required package is already present.
+    """
     if skip:
         return "skipped"
     root = Path(root)
@@ -262,17 +419,34 @@ def ensure_requirements(root=PROJECT_ROOT, *, python_exe=None, skip=False,
         raise SetupError(f"{REQUIREMENTS_FILE} is missing from {root}.")
     try:
         digest = _requirements_digest(requirements)
+        names = _requirement_names(requirements)
     except OSError as exc:
         raise SetupError(f"Could not read {REQUIREMENTS_FILE}: {exc}") from exc
-    marker = root / VENV_DIR / MARKER_NAME
+    venv_path = root / VENV_DIR
+    marker = venv_path / MARKER_NAME
     try:
         saved = json.loads(marker.read_text(encoding="utf-8"))
     except (OSError, ValueError, TypeError):
         saved = {}
-    if isinstance(saved, dict) and saved.get("requirements_sha256") == digest:
-        return "up-to-date"
+    saved_digest = saved.get("requirements_sha256") if isinstance(saved, dict) else None
+    if isinstance(saved_digest, str):
+        if saved_digest == digest:
+            return "up-to-date"
+        # requirements.txt changed since the last successful install: let pip
+        # apply any version changes instead of trusting package names alone.
+    else:
+        checker = _missing_requirements if missing_checker is None else missing_checker
+        try:
+            missing = list(checker(names))
+        except Exception:
+            missing = list(names)
+        if not missing:
+            out(f"Python dependencies are already installed in {venv_path}; skipping pip.")
+            _save_requirements_marker(marker, digest, out)
+            return "already-installed"
 
-    out("Installing Python dependencies (first run only; this may take a few minutes)...")
+    out(f"Using Python environment: {venv_path}")
+    out("Installing Python dependencies (first run in this folder; this may take a few minutes)...")
     runner = subprocess.run if runner is None else runner
     command = [
         str(python_exe or sys.executable),
@@ -290,14 +464,7 @@ def ensure_requirements(root=PROJECT_ROOT, *, python_exe=None, skip=False,
             f"Dependency installation failed (pip exit code {returncode}). "
             "Check your internet connection or proxy, then run Local_4gent.bat again."
         )
-    try:
-        _atomic_write_text(
-            marker,
-            json.dumps({"requirements_sha256": digest}, indent=2) + "\n",
-            encoding="utf-8",
-        )
-    except OSError as exc:
-        raise SetupError(f"Dependencies installed but the setup marker could not be saved: {exc}") from exc
+    _save_requirements_marker(marker, digest, out)
     out("Dependencies installed.")
     return "installed"
 

@@ -57,6 +57,11 @@ forwards arguments and returns the agent's exit code, so previews and options
 work the same way: `l4g --ui-preview`, `l4g --plain`, `l4g --no-worker`. Open a
 new terminal after the first setup so it picks up the updated `PATH`.
 
+Dependencies are installed once per project folder into `.venv`; later runs
+skip pip when the installed packages already satisfy `requirements.txt`. The
+first-run provider-key prompt is hidden and accepts Ctrl+V paste on Windows
+(each pasted character is shown as `*`, never the key itself).
+
 ### Terminal appearance
 
 The startup banner uses the Rebecca ASCII artwork in

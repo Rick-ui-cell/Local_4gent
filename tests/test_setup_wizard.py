@@ -1,4 +1,6 @@
 """Tests for the Windows one-click installer helpers (setup_wizard.py)."""
+import contextlib
+import io
 import json
 import os
 from pathlib import Path
@@ -235,6 +237,99 @@ class ConfigureProviderTests(unittest.TestCase):
         self.assertIn(".env.example", str(caught.exception))
 
 
+class HiddenInputTests(unittest.TestCase):
+    def run_hidden(self, keys, clipboard=()):
+        key_source = iter(keys)
+        clipboard_source = iter(clipboard)
+        out = []
+        result = sw._read_hidden_line(
+            "Key: ",
+            read_key=lambda: next(key_source),
+            clipboard_reader=lambda: next(clipboard_source),
+            write=out.append,
+        )
+        return result, "".join(out)
+
+    def test_typed_key_is_masked_and_backspace_edits(self):
+        result, out = self.run_hidden(["s", "e", "c", "r", "e", "t", "\x08", "\x08", "x", "y", "\r"])
+        self.assertEqual(result, "secrxy")
+        self.assertTrue(out.startswith("Key: "))
+        self.assertIn("******", out)
+        self.assertIn("\b \b", out)
+        self.assertNotIn("secret", out)
+        self.assertNotIn("secrxy", out)
+        self.assertTrue(out.endswith("\n"))
+
+    def test_ctrl_v_pastes_trimmed_clipboard_masked(self):
+        secret = "placeholder-key"
+        result, out = self.run_hidden(["\x16", "\r"], clipboard=[f"  {secret}\r\n"])
+        self.assertEqual(result, secret)
+        self.assertIn("*" * len(secret), out)
+        self.assertNotIn(secret, out)
+
+    def test_multiline_clipboard_is_rejected_then_single_line_accepted(self):
+        result, out = self.run_hidden(
+            ["\x16", "\x16", "\r"],
+            clipboard=["line1\nline2", "  good-key\n"],
+        )
+        self.assertEqual(result, "good-key")
+        self.assertIn("multiple lines", out)
+        self.assertNotIn("good-key", out)
+
+    def test_empty_clipboard_hint_then_manual_typing(self):
+        result, out = self.run_hidden(["\x16", "a", "b", "\r"], clipboard=["   "])
+        self.assertEqual(result, "ab")
+        self.assertIn("clipboard empty", out)
+
+    def test_control_characters_in_pasted_text_are_dropped(self):
+        result, out = self.run_hidden(["\x16", "\r"], clipboard=["ab\x07cd\t\n"])
+        self.assertEqual(result, "abcd")
+        self.assertIn("****", out)
+
+    def test_ctrl_u_clears_hidden_buffer(self):
+        result, out = self.run_hidden(["a", "b", "\x15", "c", "\r"])
+        self.assertEqual(result, "c")
+        self.assertIn("\b \b\b \b", out)
+
+    def test_ctrl_c_cancels_setup(self):
+        with self.assertRaises(KeyboardInterrupt):
+            self.run_hidden(["a", "\x03"])
+
+    def test_blank_enter_returns_empty_key(self):
+        result, out = self.run_hidden(["\r"])
+        self.assertEqual(result, "")
+        self.assertTrue(out.endswith("\n"))
+
+    def test_windows_read_key_discards_special_key_prefix(self):
+        presses = iter(["\xe0", "H", "a"])
+        fake_msvcrt = SimpleNamespace(getwch=lambda: next(presses))
+        with patch.dict(sys.modules, {"msvcrt": fake_msvcrt}):
+            self.assertEqual(sw._windows_read_key(), "")
+            self.assertEqual(sw._windows_read_key(), "a")
+
+    @unittest.skipUnless(os.name == "nt", "Windows console paste uses msvcrt")
+    def test_interactive_windows_setup_accepts_pasted_key(self):
+        secret = "pasted-placeholder-key"
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".env.example").write_text(EXAMPLE_ENV, encoding="utf-8")
+            presses = iter(["\x16", "\r"])
+            captured = io.StringIO()
+            out = []
+            with patch.object(sw, "_windows_read_key", lambda: next(presses)), \
+                    patch.object(sw, "_read_windows_clipboard_text", return_value=secret + "\r\n"), \
+                    contextlib.redirect_stdout(captured):
+                status = sw.configure_provider(
+                    root, interactive=True, input_fn=lambda _prompt: "2", out=out.append,
+                )
+            self.assertEqual(status, "created")
+            env_text = (root / ".env").read_text(encoding="utf-8")
+            self.assertIn(f"GROQ_API_KEY={secret}", env_text)
+            displayed = captured.getvalue() + "\n".join(out)
+            self.assertNotIn(secret, displayed)
+            self.assertIn("*" * len(secret), displayed)
+
+
 class RequirementsTests(unittest.TestCase):
     def setUp(self):
         self._tmp = tempfile.TemporaryDirectory()
@@ -244,11 +339,18 @@ class RequirementsTests(unittest.TestCase):
     def tearDown(self):
         self._tmp.cleanup()
 
+    @staticmethod
+    def all_missing(names):
+        return list(names)
+
     def test_installs_once_and_again_when_requirements_change(self):
         runner = FakeRunner()
         out = []
         self.assertEqual(
-            sw.ensure_requirements(self.root, python_exe=sys.executable, runner=runner, out=out.append),
+            sw.ensure_requirements(
+                self.root, python_exe=sys.executable, runner=runner,
+                missing_checker=self.all_missing, out=out.append,
+            ),
             "installed",
         )
         self.assertEqual(len(runner.calls), 1)
@@ -260,10 +362,14 @@ class RequirementsTests(unittest.TestCase):
         saved = json.loads(marker.read_text(encoding="utf-8"))
         self.assertIn("requirements_sha256", saved)
         self.assertTrue(any("Installing Python dependencies" in line for line in out))
+        self.assertTrue(any(str(self.root / ".venv") in line for line in out))
 
         out2 = []
         self.assertEqual(
-            sw.ensure_requirements(self.root, python_exe=sys.executable, runner=runner, out=out2.append),
+            sw.ensure_requirements(
+                self.root, python_exe=sys.executable, runner=runner,
+                missing_checker=self.all_missing, out=out2.append,
+            ),
             "up-to-date",
         )
         self.assertEqual(len(runner.calls), 1)
@@ -271,15 +377,91 @@ class RequirementsTests(unittest.TestCase):
 
         (self.root / "requirements.txt").write_text("rich\nplaywright\n", encoding="utf-8")
         self.assertEqual(
-            sw.ensure_requirements(self.root, python_exe=sys.executable, runner=runner, out=lambda _line: None),
+            sw.ensure_requirements(
+                self.root, python_exe=sys.executable, runner=runner,
+                missing_checker=self.all_missing, out=lambda _line: None,
+            ),
             "installed",
         )
         self.assertEqual(len(runner.calls), 2)
 
+    def test_existing_packages_without_marker_skip_pip_and_write_marker(self):
+        runner = FakeRunner()
+        out = []
+        status = sw.ensure_requirements(
+            self.root, python_exe=sys.executable, runner=runner,
+            missing_checker=lambda names: [], out=out.append,
+        )
+        self.assertEqual(status, "already-installed")
+        self.assertEqual(runner.calls, [])
+        marker = self.root / ".venv" / sw.MARKER_NAME
+        self.assertTrue(marker.is_file())
+        self.assertIn("requirements_sha256", json.loads(marker.read_text(encoding="utf-8")))
+        self.assertTrue(any("already installed" in line for line in out))
+        self.assertTrue(any(str(self.root / ".venv") in line for line in out))
+
+        out2 = []
+        self.assertEqual(
+            sw.ensure_requirements(
+                self.root, python_exe=sys.executable, runner=runner,
+                missing_checker=lambda names: self.fail("marker should be checked first"),
+                out=out2.append,
+            ),
+            "up-to-date",
+        )
+        self.assertEqual(runner.calls, [])
+        self.assertEqual(out2, [])
+
+    def test_missing_package_triggers_pip_install(self):
+        runner = FakeRunner()
+        checked = []
+        out = []
+        status = sw.ensure_requirements(
+            self.root, python_exe=sys.executable, runner=runner,
+            missing_checker=lambda names: checked.append(list(names)) or ["rich"],
+            out=out.append,
+        )
+        self.assertEqual(status, "installed")
+        self.assertEqual(checked, [["rich"]])
+        self.assertEqual(len(runner.calls), 1)
+
+    def test_changed_requirements_force_pip_even_if_packages_present(self):
+        marker = self.root / ".venv" / sw.MARKER_NAME
+        marker.parent.mkdir(parents=True)
+        marker.write_text(json.dumps({"requirements_sha256": "old-hash"}), encoding="utf-8")
+        runner = FakeRunner()
+        status = sw.ensure_requirements(
+            self.root, python_exe=sys.executable, runner=runner,
+            missing_checker=lambda names: [], out=lambda _line: None,
+        )
+        self.assertEqual(status, "installed")
+        self.assertEqual(len(runner.calls), 1)
+        self.assertNotEqual(json.loads(marker.read_text(encoding="utf-8"))["requirements_sha256"], "old-hash")
+
+    def test_requirement_names_parser(self):
+        requirements = self.root / "requirements.txt"
+        requirements.write_text(
+            "# comment\n"
+            "rich\n"
+            "prompt_toolkit>=3.0\n"
+            "Pillow[extra]==10.0 ; python_version >= '3.11'\n"
+            "-r other.txt\n"
+            "package-name @ https://example.invalid/pkg.whl\n"
+            "rich\n",
+            encoding="utf-8",
+        )
+        self.assertEqual(
+            sw._requirement_names(requirements),
+            ["rich", "prompt_toolkit", "Pillow", "package-name"],
+        )
+
     def test_failed_install_raises_and_does_not_write_marker(self):
         runner = FakeRunner(returncode=2)
         with self.assertRaises(sw.SetupError) as caught:
-            sw.ensure_requirements(self.root, python_exe=sys.executable, runner=runner, out=lambda _line: None)
+            sw.ensure_requirements(
+                self.root, python_exe=sys.executable, runner=runner,
+                missing_checker=self.all_missing, out=lambda _line: None,
+            )
         self.assertIn("exit code 2", str(caught.exception))
         self.assertFalse((self.root / ".venv" / sw.MARKER_NAME).exists())
 
