@@ -56,23 +56,27 @@ LLM_FIRST_TOKEN_TIMEOUT = float(os.environ.get("LLM_FIRST_TOKEN_TIMEOUT", "180")
 LLM_IDLE_TIMEOUT = float(os.environ.get("LLM_IDLE_TIMEOUT", "90"))
 LLM_NUM_CTX  = int(os.environ.get("LLM_NUM_CTX", "32768"))  # local: capped by server probe; cloud: budget cap
 # True only when LLM_NUM_CTX was set explicitly; otherwise provider presets use
-# their own default window (groq 131,072; deepseek 1,000,000). Never reduces an
-# explicit setting.
+# their own default window (anthropic 200,000; deepseek/sarvam 1,000,000;
+# groq/alibaba 131,072; 32,768 otherwise). Never reduces an explicit setting.
 LLM_NUM_CTX_EXPLICIT = "LLM_NUM_CTX" in os.environ
 # Maximum reply tokens (reasoning + answer + tool calls). 0 = provider default:
-# 32,768 for deepseek, 4,096 otherwise. Set LLM_MAX_TOKENS to override.
+# 32,768 for deepseek/sarvam, 8,192 for anthropic/alibaba, 4,096 otherwise.
+# Set LLM_MAX_TOKENS to override.
 LLM_MAX_TOKENS = int(os.environ.get("LLM_MAX_TOKENS", "0"))
 LLM_VISION_ENABLED = os.environ.get("LLM_VISION_ENABLED", "1") != "0"
 LLM_VISION_MAX_EDGE = int(os.environ.get("LLM_VISION_MAX_EDGE", "1280"))
 LLM_ALLOW_REMOTE_VISION = os.environ.get("LLM_ALLOW_REMOTE_VISION", "0") == "1"
 # Provider abstraction: groq (default cloud Qwen, 131K), local (Bonsai, probed
-# actual server context), ollama, lmstudio, vllm, openai, openrouter, together,
-# gemini (Google Gemini API; default model gemini-4-hydrogen), nvidia (NVIDIA
-# API Catalog; default model moonshotai/kimi-k3.1-pro), deepseek
-# (official DeepSeek API: deepseek-flash, 1M context, DEEPSEEK_API_KEY),
-# sarvam (Sarvam Token Factory V2: deepseekv4.1-flash-1214, 1M context,
-# SARVAM_API_KEY; also serves sarvam-105b, glm5.3-flash, gemma4, kimi-k3.1-pro),
-# opencode (OpenCode Console with OPENCODE_API_KEY paid/Go access).
+# actual server context), ollama, lmstudio, vllm, openai, anthropic (native
+# Messages API: claude-sonnet-4-5, 200K context, ANTHROPIC_API_KEY),
+# openrouter, together, gemini (Google Gemini API; default model
+# gemini-4-hydrogen), nvidia (NVIDIA API Catalog; default model
+# moonshotai/kimi-k3.1-pro), deepseek (official DeepSeek API: deepseek-flash,
+# 1M context, DEEPSEEK_API_KEY), sarvam (Sarvam Token Factory V2:
+# deepseekv4.1-flash-1214, 1M context, SARVAM_API_KEY; also serves sarvam-105b,
+# glm5.3-flash, gemma4, kimi-k3.1-pro), alibaba (DashScope OpenAI-compatible
+# endpoint: qwen-plus, DASHSCOPE_API_KEY), opencode (OpenCode Console with
+# OPENCODE_API_KEY paid/Go access).
 # Optional comma-separated fallback via LOCAL_4GENT_FALLBACK.
 
 # ── Agent loop ────────────────────────────────────────────────────────────────

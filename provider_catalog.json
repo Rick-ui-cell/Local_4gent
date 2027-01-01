@@ -1,0 +1,154 @@
+{
+  "providers": [
+    {
+      "slug": "openai",
+      "label": "OpenAI",
+      "api_env": "OPENAI_API_KEY",
+      "requires_key": true,
+      "local": false,
+      "model_env": "",
+      "model_default": "",
+      "description": "OpenAI API"
+    },
+    {
+      "slug": "anthropic",
+      "label": "Anthropic (Claude)",
+      "api_env": "ANTHROPIC_API_KEY",
+      "requires_key": true,
+      "local": false,
+      "model_env": "",
+      "model_default": "",
+      "description": "Anthropic Messages API"
+    },
+    {
+      "slug": "sarvam",
+      "label": "Sarvam AI",
+      "api_env": "SARVAM_API_KEY",
+      "requires_key": true,
+      "local": false,
+      "model_env": "",
+      "model_default": "",
+      "description": "Sarvam Token Factory"
+    },
+    {
+      "slug": "openrouter",
+      "label": "OpenRouter",
+      "api_env": "OPENROUTER_API_KEY",
+      "requires_key": true,
+      "local": false,
+      "model_env": "LOCAL_4GENT_OPENROUTER_MODEL",
+      "model_default": "openrouter/auto",
+      "description": "OpenRouter (auto-routed default model)"
+    },
+    {
+      "slug": "deepseek",
+      "label": "DeepSeek",
+      "api_env": "DEEPSEEK_API_KEY",
+      "requires_key": true,
+      "local": false,
+      "model_env": "",
+      "model_default": "",
+      "description": "DeepSeek API"
+    },
+    {
+      "slug": "alibaba",
+      "label": "Alibaba (DashScope)",
+      "api_env": "DASHSCOPE_API_KEY",
+      "requires_key": true,
+      "local": false,
+      "model_env": "",
+      "model_default": "",
+      "description": "Alibaba Cloud DashScope (Qwen)"
+    },
+    {
+      "slug": "ollama",
+      "label": "Ollama",
+      "api_env": "",
+      "requires_key": false,
+      "local": true,
+      "model_env": "",
+      "model_default": "",
+      "description": "Native Ollama server (http://localhost:11434)"
+    },
+    {
+      "slug": "vllm",
+      "label": "vLLM",
+      "api_env": "",
+      "requires_key": false,
+      "local": true,
+      "model_env": "",
+      "model_default": "",
+      "description": "Local vLLM server (auto-detects a loaded model)"
+    },
+    {
+      "slug": "together",
+      "label": "Together AI",
+      "api_env": "TOGETHER_API_KEY",
+      "requires_key": true,
+      "local": false,
+      "model_env": "LOCAL_4GENT_TOGETHER_MODEL",
+      "model_default": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
+      "description": "Together AI"
+    },
+    {
+      "slug": "opencode",
+      "label": "OpenCode",
+      "api_env": "OPENCODE_API_KEY",
+      "requires_key": true,
+      "local": false,
+      "model_env": "",
+      "model_default": "",
+      "description": "OpenCode hosted gateway"
+    },
+    {
+      "slug": "nvidia",
+      "label": "NVIDIA",
+      "api_env": "NVIDIA_API_KEY",
+      "requires_key": true,
+      "local": false,
+      "model_env": "",
+      "model_default": "",
+      "description": "NVIDIA API Catalog / NIM"
+    },
+    {
+      "slug": "gemini",
+      "label": "Gemini",
+      "api_env": "GEMINI_API_KEY",
+      "requires_key": true,
+      "local": false,
+      "model_env": "",
+      "model_default": "",
+      "description": "Google Gemini API"
+    },
+    {
+      "slug": "local",
+      "label": "Local model server",
+      "api_env": "",
+      "requires_key": false,
+      "local": true,
+      "model_env": "",
+      "model_default": "",
+      "description": "Local OpenAI-compatible server at http://127.0.0.1:8080/v1"
+    },
+    {
+      "slug": "lmstudio",
+      "label": "LM Studio",
+      "api_env": "",
+      "requires_key": false,
+      "local": true,
+      "model_env": "",
+      "model_default": "",
+      "description": "Local LM Studio server (auto-detects a loaded model)"
+    },
+    {
+      "slug": "skip",
+      "label": "Skip for now",
+      "api_env": "",
+      "requires_key": false,
+      "local": false,
+      "model_env": "",
+      "model_default": "",
+      "description": "Create a default local .env and edit it later"
+    }
+  ]
+}

@@ -1,17 +1,22 @@
 """First-run setup for Local_4gent on Windows.
 
 This module uses only the Python standard library so it can run before the
-project's dependencies are installed. ``Local_4gent.bat`` calls it on every
-start:
+project's dependencies are installed. ``Local_4gent.bat`` drives it directly
+and also through the Windows PowerShell/WPF splash (``scripts\\splash.ps1``):
 
 * install dependencies from ``requirements.txt`` into the active ``.venv``
   when the file changes (first run only normally), unless the packages are
   already installed there;
 * create ``.env`` on first run and ask for a provider/API key with hidden
   input that supports masked Ctrl+V paste on Windows, or leave an existing
-  ``.env`` untouched;
+  ``.env`` untouched; the splash worker receives the chosen provider/key over
+  stdin and writes only the gitignored ``.env`` via ``apply_provider_selection``;
 * install a per-user ``l4g`` command in
   ``%LOCALAPPDATA%\\Local_4gent\\bin`` and add that folder to the user PATH.
+
+The first-run provider list lives in ``provider_catalog.json`` (shared with the
+splash) and intentionally omits Groq; the backend preset remains available for
+existing ``.env`` files and ``/model``.
 
 ``--uninstall`` (used by ``Uninstall.bat``) removes the generated ``l4g``
 command and its PATH entry, then asks whether to delete ``.venv`` and local
@@ -37,6 +42,10 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
+from types import SimpleNamespace
+
+from provider_catalog import PROVIDER_CHOICES, get_provider
 
 PROJECT_ROOT = Path(__file__).resolve().parent
 REQUIREMENTS_FILE = "requirements.txt"
@@ -56,15 +65,20 @@ LOCAL_DATA_ITEMS = (
     "memory_store.json",
 )
 
-# (menu number, provider name, API-key env var, description)
-PROVIDERS = (
-    ("1", "local", "", "Local model server at http://127.0.0.1:8080/v1 (no API key)"),
-    ("2", "groq", "GROQ_API_KEY", "Groq Cloud"),
-    ("3", "deepseek", "DEEPSEEK_API_KEY", "DeepSeek"),
-    ("4", "sarvam", "SARVAM_API_KEY", "Sarvam Token Factory"),
-    ("5", "gemini", "GEMINI_API_KEY", "Google Gemini"),
-    ("6", "openai", "OPENAI_API_KEY", "OpenAI"),
-    ("7", None, "", "Skip for now (create a default .env and edit it later)"),
+# (menu number, provider slug or None for skip, API-key env var, display label)
+# Built from the shared provider_catalog.json used by the Windows splash too.
+PROVIDERS = tuple(
+    (
+        str(number),
+        None if choice.slug == "skip" else choice.slug,
+        choice.api_env,
+        (
+            "Skip for now (create a default .env and edit it later)"
+            if choice.slug == "skip"
+            else choice.label + (f" - {choice.description}" if choice.description else "")
+        ),
+    )
+    for number, choice in enumerate(PROVIDER_CHOICES, 1)
 )
 
 _ENV_ASSIGN = re.compile(r"^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=")
@@ -268,18 +282,23 @@ def _prompt_provider(input_fn, getpass_fn, out):
     for number, _provider, env_var, label in PROVIDERS:
         suffix = f"  [{env_var}]" if env_var else ""
         out(f"  {number}. {label}{suffix}")
+    total = len(PROVIDERS)
+    default_number = next(
+        (number for number, provider, _env, _label in PROVIDERS if provider == "local"),
+        "1",
+    )
     choice = None
     while True:
         try:
-            raw = input_fn("Choose 1-7 [1]: ")
+            raw = input_fn(f"Choose 1-{total} [{default_number}]: ")
         except EOFError:
             return None
-        raw = (raw or "").strip() or "1"
+        raw = (raw or "").strip() or str(default_number)
         match = next((item for item in PROVIDERS if item[0] == raw), None)
         if match is not None:
             choice = match
             break
-        out("Please enter a number from 1 to 7.")
+        out(f"Please enter a number from 1 to {total}.")
     _number, provider, env_var, _label = choice
     if provider is None:
         return None
@@ -301,13 +320,96 @@ def _prompt_provider(input_fn, getpass_fn, out):
     return None
 
 
+def _has_active_env_key(text, key):
+    return any(
+        (match := _ENV_ASSIGN.match(line)) and match.group(1) == key
+        for line in str(text).replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    )
+
+
+def _clean_api_key(api_key):
+    """Return a validated single-line key or raise SetupError without echoing it."""
+    key = str(api_key or "").strip()
+    if any(char in key for char in "\r\n\t ") or any(ord(char) < 32 for char in key):
+        raise SetupError("That API key contains whitespace or control characters. Paste it again.")
+    return key
+
+
+def apply_provider_selection(root, provider, api_key="", *, out=print, force=False):
+    """Write a chosen provider (and optional key) to the gitignored ``.env``.
+
+    Existing ``.env`` files are preserved unless ``force`` is true. API keys
+    are only written to ``.env`` and are never printed. Returns a short status
+    string: ``existing``, ``skipped``, ``created-default``, ``created`` or
+    ``updated``.
+    """
+    root = Path(root)
+    env_path = root / ENV_FILE
+    example_path = root / ENV_EXAMPLE_FILE
+    had_env = env_path.exists()
+
+    if had_env and not force:
+        out("Existing .env was preserved.")
+        return "existing"
+
+    if not example_path.is_file():
+        raise SetupError(f"{ENV_EXAMPLE_FILE} is missing from {root}.")
+    try:
+        example_text = example_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise SetupError(f"Could not read {ENV_EXAMPLE_FILE}: {exc}") from exc
+
+    slug = str(provider or "skip").strip().lower()
+    if slug in ("", "skip"):
+        if had_env:
+            out("No changes were made to .env.")
+            return "skipped"
+        try:
+            _atomic_write_text(env_path, example_text, encoding="utf-8")
+        except OSError as exc:
+            raise SetupError(f"Could not create .env: {exc}") from exc
+        out("Created a default .env using the local provider. You can edit it later.")
+        return "created-default"
+
+    try:
+        choice = get_provider(slug)
+    except KeyError as exc:
+        raise SetupError(f"Unknown provider: {slug}") from exc
+
+    key = _clean_api_key(api_key)
+    if choice.requires_key and not key:
+        raise SetupError(f"Enter the {choice.api_env} API key for {choice.label}.")
+
+    updates = {"LOCAL_4GENT_PROVIDER": choice.slug}
+    if choice.api_env and key:
+        updates[choice.api_env] = key
+    try:
+        base_text = env_path.read_text(encoding="utf-8") if had_env else example_text
+        if (choice.model_env and choice.model_default
+                and not _has_active_env_key(base_text, choice.model_env)):
+            updates[choice.model_env] = choice.model_default
+        new_text = update_env_values(base_text, updates)
+        _atomic_write_text(env_path, new_text, encoding="utf-8")
+    except (OSError, ValueError) as exc:
+        raise SetupError(f"Could not write .env: {exc}") from exc
+
+    if choice.api_env and key:
+        out(f"Provider set to {choice.slug}. The API key was saved to .env (gitignored).")
+    else:
+        out(f"Provider set to {choice.slug}.")
+        if choice.slug == "local":
+            out("Start your local model server at http://127.0.0.1:8080/v1 before chatting,")
+            out("or change LLM_BASE_URL in .env to match your server.")
+    return "updated" if had_env else "created"
+
+
 def configure_provider(root, *, force=False, interactive=None, input_fn=None,
                        getpass_fn=None, out=print):
-    """Create or update the provider section of ``.env``.
+    """Create or update the provider section of ``.env`` interactively.
 
     Without ``force`` an existing ``.env`` is left completely untouched. With
-    ``force`` only ``LOCAL_4GENT_PROVIDER`` and the selected provider's key are
-    updated; every other line is preserved. Returns a short status string.
+    ``force`` only the selected provider, its key and an optional model default
+    are updated; every other line is preserved. Returns a short status string.
     """
     root = Path(root)
     env_path = root / ENV_FILE
@@ -327,7 +429,7 @@ def configure_provider(root, *, force=False, interactive=None, input_fn=None,
     if not example_path.is_file():
         raise SetupError(f"{ENV_EXAMPLE_FILE} is missing from {root}.")
     try:
-        example_text = example_path.read_text(encoding="utf-8")
+        example_path.read_text(encoding="utf-8")
     except OSError as exc:
         raise SetupError(f"Could not read {ENV_EXAMPLE_FILE}: {exc}") from exc
 
@@ -336,7 +438,7 @@ def configure_provider(root, *, force=False, interactive=None, input_fn=None,
             out("Provider setup needs an interactive terminal; .env was left unchanged.")
             return "skipped"
         try:
-            _atomic_write_text(env_path, example_text, encoding="utf-8")
+            _atomic_write_text(env_path, example_path.read_text(encoding="utf-8"), encoding="utf-8")
         except OSError as exc:
             raise SetupError(f"Could not create .env: {exc}") from exc
         out("Created a default .env using the local provider (no interactive terminal detected).")
@@ -356,34 +458,9 @@ def configure_provider(root, *, force=False, interactive=None, input_fn=None,
         out("The key is hidden while you type or press Ctrl+V, and is never printed.")
     selection = _prompt_provider(input_fn, getpass_fn, out)
     if selection is None:
-        if had_env:
-            out("No changes were made to .env.")
-            return "skipped"
-        try:
-            _atomic_write_text(env_path, example_text, encoding="utf-8")
-        except OSError as exc:
-            raise SetupError(f"Could not create .env: {exc}") from exc
-        out("Created a default .env using the local provider. You can edit it later.")
-        return "created-default"
-
-    provider, env_var, key = selection
-    updates = {"LOCAL_4GENT_PROVIDER": provider}
-    if env_var:
-        updates[env_var] = key
-    try:
-        base_text = env_path.read_text(encoding="utf-8") if had_env else example_text
-        new_text = update_env_values(base_text, updates)
-        _atomic_write_text(env_path, new_text, encoding="utf-8")
-    except (OSError, ValueError) as exc:
-        raise SetupError(f"Could not write .env: {exc}") from exc
-
-    if env_var:
-        out(f"Provider set to {provider}. The API key was saved to .env (gitignored).")
-    else:
-        out(f"Provider set to {provider}.")
-        out("Start your local model server at http://127.0.0.1:8080/v1 before chatting,")
-        out("or change LLM_BASE_URL in .env to match your server.")
-    return "updated" if had_env else "created"
+        return apply_provider_selection(root, "skip", out=out, force=force)
+    provider, _env_var, key = selection
+    return apply_provider_selection(root, provider, key, out=out, force=force)
 
 
 def _requirements_digest(path):
@@ -425,6 +502,33 @@ def _save_requirements_marker(marker, digest, out):
     except OSError as exc:
         out(f"WARNING: Could not save the setup marker {marker}: {exc}")
         return False
+
+
+def needs_splash(root=PROJECT_ROOT):
+    """Return True when first-run setup or a requirements update needs the splash."""
+    root = Path(root)
+    if not (root / ENV_FILE).is_file():
+        return True
+    if not (root / VENV_DIR / "Scripts" / "python.exe").is_file():
+        return True
+    requirements = root / REQUIREMENTS_FILE
+    marker = root / VENV_DIR / MARKER_NAME
+    try:
+        digest = _requirements_digest(requirements)
+        names = _requirement_names(requirements)
+    except OSError:
+        return True
+    try:
+        saved = json.loads(marker.read_text(encoding="utf-8"))
+    except (OSError, ValueError, TypeError):
+        saved = {}
+    saved_digest = saved.get("requirements_sha256") if isinstance(saved, dict) else None
+    if isinstance(saved_digest, str):
+        return saved_digest != digest
+    try:
+        return bool(_missing_requirements(names))
+    except Exception:
+        return True
 
 
 def ensure_requirements(root=PROJECT_ROOT, *, python_exe=None, skip=False,
@@ -949,6 +1053,159 @@ def _running_in_venv():
     return sys.prefix != sys.base_prefix
 
 
+def _redact_secret(text, secret):
+    value = str(text or "")
+    secret = str(secret or "")
+    if secret:
+        value = value.replace(secret, "***")
+    return value
+
+
+def run_splash_worker(root, payload, emit, *, python_exe=None,
+                      ensure_requirements_fn=None, install_shim_fn=None):
+    """Run real first-run setup for the WPF splash, emitting JSON events.
+
+    ``payload`` is read from stdin by the splash's child process and contains
+    the selected provider slug and optional API key. The key is never placed in
+    event text, logs, exception messages or command arguments; only the
+    gitignored ``.env`` write receives it.
+    """
+    root = Path(root)
+    payload = payload if isinstance(payload, dict) else {}
+    provider = str(payload.get("provider") or "skip").strip().lower() or "skip"
+    api_key = str(payload.get("api_key") or "").strip()
+    secret = api_key
+
+    def safe(value):
+        return _redact_secret(value, secret)
+
+    def send(event):
+        try:
+            emit(event)
+        except Exception:
+            pass
+
+    def log(line):
+        send({"type": "log", "line": safe(line)})
+
+    def status(step, total, pct, text, ticker):
+        send({
+            "type": "status",
+            "step": step,
+            "total": total,
+            "pct": int(pct),
+            "status": safe(text),
+            "ticker": safe(ticker),
+        })
+
+    ensure_fn = ensure_requirements_fn or ensure_requirements
+    shim_fn = install_shim_fn or install_l4g_shim
+    progress = {"pct": 12}
+
+    try:
+        choice = None
+        if provider != "skip":
+            try:
+                choice = get_provider(provider)
+            except KeyError as exc:
+                raise SetupError(f"Unknown provider selected: {provider}") from exc
+            if choice.requires_key:
+                if not api_key:
+                    raise SetupError(f"Enter the {choice.api_env} API key for {choice.label}.")
+                api_key = _clean_api_key(api_key)
+                if len(api_key) > 8192:
+                    raise SetupError("That API key is too long. Paste the key again.")
+                secret = api_key
+
+        status("1", "4", progress["pct"], "01 / 04 - Preparing Python environment",
+               "checking .venv and Python dependencies")
+        log("[bootstrap] started LOCAL_4GENT first-run setup")
+        log(f"[bootstrap] Python environment: {root / VENV_DIR}")
+        if choice is not None:
+            log(f"[bootstrap] provider: {choice.label}")
+        else:
+            log("[bootstrap] provider: Skip for now (default local .env)")
+
+        def out_cb(line):
+            text = safe(line)
+            log(text)
+            if "Installing Python dependencies" in text:
+                progress["pct"] = 45
+                status("2", "4", 45, "02 / 04 - Installing Python packages",
+                       "running pip install -r requirements.txt (this may take a few minutes)")
+            elif "Using Python environment" in text:
+                progress["pct"] = 30
+                status("1", "4", 30, "01 / 04 - Preparing Python environment",
+                       "checking .venv and Python dependencies")
+            elif "Dependencies installed" in text:
+                progress["pct"] = 58
+                status("2", "4", 58, "02 / 04 - Dependencies installed",
+                       "Python packages are ready")
+
+        def stream_runner(command, cwd=None):
+            try:
+                proc = subprocess.Popen(
+                    command, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    text=True, encoding="utf-8", errors="replace",
+                )
+                last_ticker = 0.0
+                for raw in proc.stdout:
+                    text = safe(raw.rstrip("\r\n"))
+                    if not text.strip():
+                        continue
+                    log(text)
+                    now = time.monotonic()
+                    if now - last_ticker >= 0.15:
+                        last_ticker = now
+                        status("2", "4", 46, "02 / 04 - Installing Python packages",
+                               text.strip()[:140])
+                return SimpleNamespace(returncode=proc.wait())
+            except OSError as exc:
+                raise SetupError(f"Could not start pip: {exc}") from exc
+
+        install_status = ensure_fn(
+            root, python_exe=python_exe, runner=stream_runner, out=out_cb,
+        )
+
+        status("3", "4", 70, "03 / 04 - Configuring provider",
+               "writing gitignored .env (existing settings are preserved)")
+        config_status = apply_provider_selection(
+            root, "skip" if choice is None else choice.slug, api_key,
+            out=out_cb, force=False,
+        )
+
+        status("4", "4", 86, "04 / 04 - Installing the l4g command",
+               "creating per-user l4g.cmd and user PATH entry")
+        shim_result = shim_fn(root, out=out_cb)
+
+        status("4", "4", 100, "Ready - starting Local_4gent",
+               "setup complete")
+        log("[bootstrap] setup complete")
+        changed = bool(
+            install_status == "installed"
+            or config_status in ("created", "created-default", "updated")
+            or getattr(shim_result, "changed", False)
+            or getattr(shim_result, "path_added", False)
+        )
+        send({"type": "done", "changed": changed, "config_status": config_status})
+        return 0
+    except SetupError as exc:
+        message = safe(str(exc))
+        log("[ERROR] " + message)
+        send({"type": "error", "message": message})
+        return 1
+    except KeyboardInterrupt:
+        message = "Setup cancelled. No partial provider settings were saved."
+        log("[ERROR] " + message)
+        send({"type": "error", "message": message})
+        return 130
+    except Exception as exc:
+        message = safe(f"{type(exc).__name__}: {exc}")
+        log("[ERROR] " + message)
+        send({"type": "error", "message": "Setup failed: " + message})
+        return 1
+
+
 def _build_parser():
     parser = argparse.ArgumentParser(
         prog="setup_wizard.py",
@@ -964,6 +1221,10 @@ def _build_parser():
                         help="Skip pip dependency installation (advanced/testing).")
     parser.add_argument("--no-shim", action="store_true",
                         help="Do not create or PATH-install the l4g command.")
+    parser.add_argument("--splash-worker", action="store_true",
+                        help=argparse.SUPPRESS)
+    parser.add_argument("--needs-splash", action="store_true",
+                        help=argparse.SUPPRESS)
     return parser
 
 
@@ -976,6 +1237,9 @@ def main(argv=None):
         return 1
     root = PROJECT_ROOT
     try:
+        if args.needs_splash:
+            return 1 if needs_splash(root) else 0
+
         if args.uninstall:
             interactive = bool(getattr(sys.stdin, "isatty", lambda: False)()
                                and getattr(sys.stdout, "isatty", lambda: False)())
@@ -992,6 +1256,24 @@ def main(argv=None):
             print("")
             print("Uninstall complete.")
             return 0
+
+        if args.splash_worker:
+            def emit_event(event):
+                sys.stdout.write(json.dumps(event, ensure_ascii=True) + "\n")
+                sys.stdout.flush()
+
+            try:
+                if hasattr(sys.stdin, "buffer"):
+                    raw = sys.stdin.buffer.readline().decode("utf-8", "replace")
+                else:
+                    raw = sys.stdin.readline()
+                payload = json.loads(raw) if raw.strip() else {}
+            except (OSError, ValueError, TypeError):
+                emit_event({"type": "error", "message": "Invalid setup request."})
+                return 1
+            return run_splash_worker(
+                root, payload, emit_event, python_exe=sys.executable,
+            )
 
         if args.configure:
             interactive = bool(getattr(sys.stdin, "isatty", lambda: False)()

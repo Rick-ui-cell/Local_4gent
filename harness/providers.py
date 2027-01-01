@@ -1,8 +1,9 @@
 """Model provider registry, factory and fallback client.
 
 ``LOCAL_4GENT_PROVIDER`` selects a preset (``local``, ``ollama``, ``lmstudio``,
-``vllm``, ``openai``, ``openrouter``, ``groq``, ``together``, ``gemini``,
-``nvidia``, ``deepseek``, ``sarvam``, ``opencode``) and ``LOCAL_4GENT_FALLBACK`` is an optional
+``vllm``, ``openai``, ``anthropic``, ``openrouter``, ``groq``, ``together``,
+``gemini``, ``nvidia``, ``deepseek``, ``sarvam``, ``alibaba``, ``opencode``)
+and ``LOCAL_4GENT_FALLBACK`` is an optional
 comma-separated chain tried, in order, when the primary fails before emitting
 any tokens. API keys are read from environment variables and never logged or
 stored in state.
@@ -18,12 +19,15 @@ model.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import json
 import os
 import urllib.request
 
-from .llm import HTTP_USER_AGENT, LLMError, OllamaClient, OpenAIClient, probe_server_context
+from .llm import (
+    AnthropicClient, HTTP_USER_AGENT, LLMError, OllamaClient, OpenAIClient,
+    probe_server_context,
+)
 from .reasoning import normalize_reasoning_effort
 from .types import Cancelled as CancelledError
 
@@ -35,7 +39,7 @@ class ProviderError(ValueError):
 @dataclass(frozen=True)
 class ProviderSpec:
     name: str
-    kind: str  # openai | ollama
+    kind: str  # openai | anthropic | ollama
     base_url: str
     model: str
     api_key_env: str = ""
@@ -69,6 +73,15 @@ PROVIDERS: dict[str, ProviderSpec] = {
     "openai": ProviderSpec(
         "openai", "openai", "https://api.openai.com/v1", "gpt-4.1-mini",
         api_key_env="OPENAI_API_KEY", description="OpenAI API (requires OPENAI_API_KEY).",
+    ),
+    "anthropic": ProviderSpec(
+        "anthropic", "anthropic", "https://api.anthropic.com", "claude-sonnet-4-5",
+        api_key_env="ANTHROPIC_API_KEY",
+        default_num_ctx=200_000, default_max_tokens=8192,
+        description=(
+            "Anthropic Messages API (requires ANTHROPIC_API_KEY; default model "
+            "claude-sonnet-4-5)."
+        ),
     ),
     "openrouter": ProviderSpec(
         "openrouter", "openai", "https://openrouter.ai/api/v1", "",
@@ -118,6 +131,17 @@ PROVIDERS: dict[str, ProviderSpec] = {
             "sarvam-105b, glm5.3-flash, gemma4 and kimi-k3.1-pro)."
         ),
     ),
+    "alibaba": ProviderSpec(
+        "alibaba", "openai",
+        "https://dashscope-intl.aliyuncs.com/compatible-mode/v1", "qwen-plus",
+        api_key_env="DASHSCOPE_API_KEY",
+        default_num_ctx=131_072, default_max_tokens=8192,
+        description=(
+            "Alibaba Cloud DashScope OpenAI-compatible endpoint (requires "
+            "DASHSCOPE_API_KEY; default model qwen-plus; override the endpoint "
+            "with LOCAL_4GENT_ALIBABA_BASE_URL)."
+        ),
+    ),
     "opencode": ProviderSpec(
         "opencode", "openai", "https://opencode.ai/inference/openai/v1",
         "deepseek-v4.1-flash-free", api_key_env="OPENCODE_API_KEY",
@@ -134,6 +158,8 @@ _ALIASES = {
     "google": "gemini", "gemini-hydrogen": "gemini", "hydrogen": "gemini",
     "nim": "nvidia", "kimi": "nvidia", "moonshot": "nvidia",
     "sarvam-ai": "sarvam", "sarvamai": "sarvam", "token-factory": "sarvam",
+    "claude": "anthropic", "anthropic-claude": "anthropic",
+    "dashscope": "alibaba", "qwen": "alibaba", "alibaba-cloud": "alibaba",
 }
 
 
@@ -228,7 +254,7 @@ def describe_provider(name: str | None = None, env: dict | None = None, **overri
             # Sarvam's native auth header, sent alongside the OpenAI-style
             # Bearer header that its V2 endpoint also accepts.
             extra_headers["api-subscription-key"] = str(api_key)
-    if not str(model).strip():
+    if not str(model).strip() and name not in {"vllm", "lmstudio"}:
         raise ProviderError(f"Provider '{name}' needs a model (set LOCAL_4GENT_{upper}_MODEL or pass --model).")
     if spec.api_key_env and not spec.local and not str(api_key).strip():
         if spec.name == "opencode":
@@ -278,6 +304,24 @@ def describe_provider(name: str | None = None, env: dict | None = None, **overri
     )
 
 
+def _discover_model(base_url, *, api_key="", extra_headers=None, timeout=2.0) -> str:
+    """Return the first model id exposed by a local OpenAI-compatible server."""
+    headers = {"User-Agent": HTTP_USER_AGENT}
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+    headers.update(extra_headers or {})
+    request = urllib.request.Request(str(base_url).rstrip("/") + "/models", headers=headers)
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
+    try:
+        with opener(request, timeout=timeout) as response:
+            raw = response.read(2_000_000)
+        payload = json.loads(raw.decode("utf-8", "replace") or "{}")
+    except Exception:
+        return ""
+    models = _parse_models(payload)
+    return models[0] if models else ""
+
+
 def build_client(cfg: ProviderConfig):
     if cfg.kind == "ollama":
         client = OllamaClient(host=cfg.base_url, model=cfg.model, num_ctx=cfg.num_ctx,
@@ -287,7 +331,32 @@ def build_client(cfg: ProviderConfig):
                               idle_timeout=cfg.idle_timeout or None)
         client.vision_enabled = False  # native Ollama payload here does not attach images
     elif cfg.kind == "openai":
+        model = str(cfg.model or "").strip()
+        if not model and cfg.provider in {"vllm", "lmstudio"}:
+            model = _discover_model(
+                cfg.base_url, api_key=cfg.api_key, extra_headers=cfg.extra_headers,
+            )
+            if not model:
+                upper = cfg.provider.upper()
+                raise ProviderError(
+                    f"Provider '{cfg.provider}' needs a model (start the server so its "
+                    f"/models endpoint can be read, or set LOCAL_4GENT_{upper}_MODEL)."
+                )
+            cfg = replace(cfg, model=model)
         client = OpenAIClient(
+            base_url=cfg.base_url, model=model, num_ctx=cfg.num_ctx, timeout=cfg.timeout,
+            max_retries=cfg.max_retries, vision_enabled=cfg.vision_enabled,
+            allow_remote_vision=cfg.allow_remote_vision, api_key=cfg.api_key,
+            reasoning_effort=cfg.reasoning_effort or None,
+            first_token_timeout=cfg.first_token_timeout or None,
+            idle_timeout=cfg.idle_timeout or None,
+            extra_headers=cfg.extra_headers or None,
+            max_tokens=cfg.max_tokens,
+        )
+        if cfg.provider in {"vllm", "lmstudio"}:
+            client.model = cfg.model
+    elif cfg.kind == "anthropic":
+        client = AnthropicClient(
             base_url=cfg.base_url, model=cfg.model, num_ctx=cfg.num_ctx, timeout=cfg.timeout,
             max_retries=cfg.max_retries, vision_enabled=cfg.vision_enabled,
             allow_remote_vision=cfg.allow_remote_vision, api_key=cfg.api_key,
@@ -482,6 +551,22 @@ def provider_info(client) -> dict:
     }
 
 
+def _models_url_and_headers(base_url, kind, api_key="", extra_headers=None):
+    base = str(base_url or "").rstrip("/")
+    headers = {"User-Agent": HTTP_USER_AGENT}
+    if kind == "anthropic":
+        path = "/models" if base.endswith("/v1") else "/v1/models"
+        headers["anthropic-version"] = AnthropicClient.ANTHROPIC_VERSION
+        if api_key:
+            headers["x-api-key"] = str(api_key)
+    else:
+        path = "/api/tags" if kind == "ollama" else "/models"
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+    headers.update(extra_headers or {})
+    return base + path, headers
+
+
 def check_provider(cfg: ProviderConfig | None = None, timeout: float = 5.0, opener=None) -> bool:
     """Best-effort readiness check against the provider's model-list endpoint."""
     if cfg is None:
@@ -489,12 +574,10 @@ def check_provider(cfg: ProviderConfig | None = None, timeout: float = 5.0, open
             cfg = describe_provider()
         except ProviderError:
             return False
-    path = "/api/tags" if cfg.kind == "ollama" else "/models"
-    headers = {"User-Agent": HTTP_USER_AGENT}
-    if cfg.api_key:
-        headers["Authorization"] = f"Bearer {cfg.api_key}"
-    headers.update(cfg.extra_headers or {})
-    request = urllib.request.Request(cfg.base_url.rstrip("/") + path, headers=headers)
+    url, headers = _models_url_and_headers(
+        cfg.base_url, cfg.kind, cfg.api_key, cfg.extra_headers,
+    )
+    request = urllib.request.Request(url, headers=headers)
     if opener is None:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
     try:
@@ -515,14 +598,16 @@ def check_client(client, timeout: float = 5.0, opener=None) -> bool:
     base = str(getattr(client, "base_url", None) or getattr(client, "host", "") or "").rstrip("/")
     if not base:
         return False
-    is_ollama = isinstance(client, OllamaClient)
-    path = "/api/tags" if is_ollama else "/models"
-    headers = {"User-Agent": HTTP_USER_AGENT}
-    api_key = getattr(client, "api_key", "")
-    if api_key:
-        headers["Authorization"] = f"Bearer {api_key}"
-    headers.update(getattr(client, "extra_headers", None) or {})
-    request = urllib.request.Request(base + path, headers=headers)
+    if isinstance(client, AnthropicClient):
+        kind = "anthropic"
+    elif isinstance(client, OllamaClient):
+        kind = "ollama"
+    else:
+        kind = "openai"
+    url, headers = _models_url_and_headers(
+        base, kind, getattr(client, "api_key", ""), getattr(client, "extra_headers", None),
+    )
+    request = urllib.request.Request(url, headers=headers)
     if opener is None:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
     try:
@@ -547,12 +632,10 @@ def _parse_models(payload) -> list[str]:
 
 
 def list_models(cfg: ProviderConfig, timeout: float = 5.0, opener=None) -> list[str]:
-    path = "/api/tags" if cfg.kind == "ollama" else "/models"
-    headers = {"User-Agent": HTTP_USER_AGENT}
-    if cfg.api_key:
-        headers["Authorization"] = f"Bearer {cfg.api_key}"
-    headers.update(cfg.extra_headers or {})
-    request = urllib.request.Request(cfg.base_url.rstrip("/") + path, headers=headers)
+    url, headers = _models_url_and_headers(
+        cfg.base_url, cfg.kind, cfg.api_key, cfg.extra_headers,
+    )
+    request = urllib.request.Request(url, headers=headers)
     if opener is None:
         opener = urllib.request.build_opener(urllib.request.ProxyHandler({})).open
     with opener(request, timeout=timeout) as response:

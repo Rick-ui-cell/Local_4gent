@@ -19,8 +19,9 @@ unattended permission profiles and bounded local memory.
 - **Interactive CLI/TUI** with command palette, themes, foldable tool/thought
   blocks, a background-task dock and streamed replies.
 - **Model providers**: local OpenAI-compatible servers (llama.cpp / Bonsai,
-  Ollama, LM Studio, vLLM) and cloud APIs (Groq, DeepSeek, Sarvam, OpenAI,
-  OpenRouter, Gemini, Together, NVIDIA, OpenCode). Optional fallback chain.
+  Ollama, LM Studio, vLLM) and cloud APIs (OpenAI, Anthropic, Sarvam,
+  OpenRouter, DeepSeek, Alibaba DashScope, Together, OpenCode, NVIDIA, Gemini,
+  plus Groq via `.env`). Optional fallback chain.
 - **Browser automation** through Patchright (default) or Playwright, in a
   separate agent-owned persistent browser profile — never your personal browser
   window. Login walls, 2FA, CAPTCHA and anti-bot gates pause for a human.
@@ -41,8 +42,10 @@ unattended permission profiles and bounded local memory.
 - **Windows 10/11** for the full desktop automation, startup-task and Office
   integration. Some core CLI and harness pieces are portable, but this project
   targets Windows.
-- **Python 3.11+** (tested on Python 3.13). If Python is missing, the installer
-  shows the exact command to install it.
+- **Python 3.11+** (tested on Python 3.13). If Python is missing, the splash
+  (or console fallback) asks a Y/N question before running
+  `winget install -e --id Python.Python.3.13 --scope user`; if you decline or
+  winget is unavailable/fails, it shows the manual install command and link.
 - **Brave, Google Chrome or Microsoft Edge** installed for browser automation.
   The agent launches its own automation window and keeps profiles under
   `browser_profile/`.
@@ -56,32 +59,45 @@ unattended permission profiles and bounded local memory.
    to `Documents\Local_4gent`).
 2. Double-click **`Local_4gent.bat`** in the extracted folder.
 
-The first run in a folder sets everything up:
+The first run (or a requirements update) opens the LOCAL_4GENT bootstrap splash
+and sets everything up:
 
-- finds Python 3.11+ and creates a private `.venv` inside the project folder;
+- checks for Python 3.11+, asking **Yes (Y)** or **No (N)** before any winget
+  install (never silently); creates a private `.venv` inside the project folder;
 - installs the dependencies from `requirements.txt` into that `.venv` (this can
-  take a few minutes; the exact `.venv` path is printed);
-- creates `.env` and asks which model provider you want. If you choose a cloud
-  provider, type or paste its API key with **Ctrl+V** when prompted: the input
-  stays hidden, pasted characters appear only as `*`, and the key is saved only
-  in the gitignored `.env` file. An existing `.env` is left untouched;
+  take a few minutes; click **Details** to watch the hidden live setup log);
+- lets you pick a model provider from one dropdown and type or paste its API
+  key. The key is masked by default; the **Show/Hide** eye button reveals or
+  hides it. The key is sent to the setup worker over its stdin only, is never
+  printed or logged, and is saved only in the gitignored `.env` file. An
+  existing `.env` is left untouched;
 - installs the `l4g` command (see below);
 - starts Local_4gent.
 
+The splash is rendered with Windows' built-in PowerShell/WPF, so it needs no
+extra package. If WPF/PowerShell is unavailable, or if you set
+`LOCAL_4GENT_NO_SPLASH=1`, `Local_4gent.bat` falls back to the console wizard
+with the same hidden, Ctrl+V-friendly key prompt. Set
+`LOCAL_4GENT_NO_WINGET=1` to skip the automatic Python offer in the console
+fallback. If a setup step fails, the splash opens **Details** automatically
+with the live log, a **Copy log** button and a **Retry** button.
+
 On later runs in the same folder, just double-click `Local_4gent.bat` again:
 installed dependencies are detected and pip is skipped (even when an older
-install did not write its setup marker), changed requirements are installed
-automatically, and the app launches directly. The GitHub ZIP does not include
-`.venv`, so each freshly extracted or copied folder installs dependencies once
-the first time you run it there. If anything fails, the window stays open with
-the error. Arguments are forwarded, so `Local_4gent.bat --ui-preview` works too.
+install did not write its setup marker), changed requirements are detected and
+installed via the splash, and the app launches directly. The GitHub ZIP does
+not include `.venv` or `.env`, so each freshly extracted or copied folder sets
+up once the first time you run it there. If anything fails, the window stays
+open with the error. Arguments are forwarded, so `Local_4gent.bat --ui-preview`
+works too.
 
 If Ctrl+V does not paste into the hidden prompt in your terminal, right-click
 to paste, or press Enter to skip the key, finish setup, and add the key to
 `.env` in Notepad later.
 
 No administrator rights, logon tasks, background services or silent software
-installs are added.
+installs are added. Automatic Python installation only runs after you answer
+Yes in the splash/console prompt and uses winget's per-user scope.
 
 ### Run with `l4g`
 
@@ -138,10 +154,16 @@ py -3 setup_wizard.py --uninstall
 
 ### First-run provider choices
 
+The splash and console wizard share the same first-run provider list
+(`provider_catalog.json`), which intentionally omits Groq. The single dropdown
+offers: OpenAI, Anthropic, Sarvam AI, OpenRouter, DeepSeek, Alibaba (DashScope),
+Ollama, vLLM, Together AI, OpenCode, NVIDIA, Gemini, Local model server,
+LM Studio and Skip for now.
+
 | Choice | What you need |
 | --- | --- |
-| Local model server (default) | No API key; start a local OpenAI-compatible server at `http://127.0.0.1:8080/v1` before chatting (llama.cpp / Bonsai, LM Studio, vLLM) |
-| Groq / DeepSeek / Sarvam / Gemini / OpenAI | An API key for that provider; type it or paste it with Ctrl+V at the hidden prompt (shown as `*`) |
+| OpenAI / Anthropic / Sarvam AI / OpenRouter / DeepSeek / Alibaba (DashScope) / Together AI / OpenCode / NVIDIA / Gemini | An API key for that provider; type or paste it (masked with `*`, eye button to show/hide). OpenRouter and Together get a default model written to `.env` |
+| Local model server / LM Studio / vLLM / Ollama | No API key; start the matching local server. vLLM and LM Studio auto-detect the loaded model from `/models` |
 | Skip for now | Creates a default `.env`; edit it later |
 
 To change the provider or key later, edit `.env`, use `/model` inside the app,
@@ -151,8 +173,9 @@ or run:
 .\.venv\Scripts\python.exe setup_wizard.py --configure
 ```
 
-Other providers (Ollama, OpenRouter, Together, NVIDIA, OpenCode) are supported
-by editing `.env` directly; see [Model configuration](#model-configuration).
+Groq remains supported as a backend preset for existing `.env` files and
+`/model` (see [Model configuration](#model-configuration)); it is only left
+out of the first-run provider selector.
 
 ## Manual installation (advanced)
 
@@ -238,13 +261,16 @@ traces/logs.
 | --- | --- | --- |
 | Local llama.cpp / Bonsai | `local` | `LLM_BASE_URL`, `LLM_MODEL`; optional `LLM_API_KEY` |
 | Ollama | `ollama` | native Ollama server; `LOCAL_4GENT_OLLAMA_MODEL` |
-| LM Studio / vLLM | `lmstudio` / `vllm` | local OpenAI-compatible servers |
-| Groq | `groq` | `GROQ_API_KEY` (code default provider) |
-| DeepSeek | `deepseek` | `DEEPSEEK_API_KEY` |
+| LM Studio / vLLM | `lmstudio` / `vllm` | local OpenAI-compatible servers; model auto-detected from `/models` |
+| OpenAI | `openai` | `OPENAI_API_KEY`; default `gpt-4.1-mini` |
+| Anthropic | `anthropic` | `ANTHROPIC_API_KEY`; native Messages API, default `claude-sonnet-4-5` |
+| OpenRouter / Together | `openrouter` / `together` | `OPENROUTER_API_KEY` / `TOGETHER_API_KEY`; wizard writes a default model (`LOCAL_4GENT_*_MODEL` overrides) |
+| DeepSeek | `deepseek` | `DEEPSEEK_API_KEY`; default `deepseek-flash` |
 | Sarvam Token Factory | `sarvam` | `SARVAM_API_KEY` |
-| OpenAI / OpenRouter | `openai` / `openrouter` | `OPENAI_API_KEY` / `OPENROUTER_API_KEY` |
-| Gemini / Together / NVIDIA | `gemini` / `together` / `nvidia` | respective API key env var |
+| Alibaba DashScope | `alibaba` | `DASHSCOPE_API_KEY`; OpenAI-compatible endpoint, default `qwen-plus` |
+| Gemini / NVIDIA | `gemini` / `nvidia` | respective API key env var |
 | OpenCode gateway | `opencode` | `OPENCODE_API_KEY`; optional `OPENCODE_ORG_ID` |
+| Groq (backend only) | `groq` | `GROQ_API_KEY` (code default provider; omitted from first-run UI) |
 
 Inside the app, `/model` shows the active provider/model/endpoint and whether
 the key is set (never the key itself). `/model <provider>` switches and

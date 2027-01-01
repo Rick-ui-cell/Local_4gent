@@ -19,6 +19,17 @@ mitigation. You can replace secrets with obvious placeholders.
   They are never required in source code, SQLite state, traces, screenshots or
   logs. The first-run wizard asks for a key with hidden input and writes it
   only to `.env`; it never prints the key or changes an existing `.env`.
+- The Windows splash keeps the API key in a masked WPF `PasswordBox` (with an
+  explicit Show/Hide toggle) and passes it to the local Python setup worker only
+  over that child process's stdin. It is never placed in command-line
+  arguments, status files, logs, progress events or `.env` example files, and
+  worker log/error lines redact the key before display. The splash falls back to
+  the console wizard if PowerShell/WPF is unavailable; set
+  `LOCAL_4GENT_NO_SPLASH=1` to opt out.
+- The splash and console fallback offer to install Python 3.13 with winget only
+  after an explicit **Y**/Yes answer, use winget's per-user scope without
+  administrator rights, and show manual instructions if declined or if winget
+  is missing/fails. No software is installed silently.
 - The installer adds `%LOCALAPPDATA%\Local_4gent\bin` to the per-user `PATH` so
   the `l4g` command works. It does not request administrator rights, install a
   logon task or overwrite an unrelated `l4g` command.

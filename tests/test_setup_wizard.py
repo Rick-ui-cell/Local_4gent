@@ -17,6 +17,12 @@ import setup_wizard as sw
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 
+
+def provider_number(slug):
+    wanted = None if slug == "skip" else slug
+    return next(number for number, provider, _env, _label in sw.PROVIDERS if provider == wanted)
+
+
 EXAMPLE_ENV = """# Local_4gent environment example
 LOCAL_4GENT_PROVIDER=local
 LLM_BASE_URL=http://127.0.0.1:8080/v1
@@ -26,6 +32,8 @@ DEEPSEEK_API_KEY=
 SARVAM_API_KEY=
 GEMINI_API_KEY=
 OPENAI_API_KEY=
+ANTHROPIC_API_KEY=
+DASHSCOPE_API_KEY=
 """
 
 
@@ -73,7 +81,8 @@ class EnvTextTests(unittest.TestCase):
     def test_repository_example_has_active_lines_for_wizard_choices(self):
         text = (REPO_ROOT / ".env.example").read_text(encoding="utf-8")
         for key in ("LOCAL_4GENT_PROVIDER", "GROQ_API_KEY", "DEEPSEEK_API_KEY",
-                    "SARVAM_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY"):
+                    "SARVAM_API_KEY", "GEMINI_API_KEY", "OPENAI_API_KEY",
+                    "ANTHROPIC_API_KEY", "DASHSCOPE_API_KEY"):
             self.assertRegex(text, rf"(?m)^{key}=")
 
 
@@ -91,17 +100,27 @@ class ConfigureProviderTests(unittest.TestCase):
         status = sw.configure_provider(
             self.root,
             interactive=True,
-            input_fn=lambda prompt: prompts.append(prompt) or "2",
-            getpass_fn=lambda prompt: secrets.append(prompt) or "placeholder-groq-key",
+            input_fn=lambda prompt: prompts.append(prompt) or provider_number("openai"),
+            getpass_fn=lambda prompt: secrets.append(prompt) or "placeholder-openai-key",
             out=out.append,
         )
         self.assertEqual(status, "created")
         env_text = (self.root / ".env").read_text(encoding="utf-8")
-        self.assertIn("LOCAL_4GENT_PROVIDER=groq", env_text)
-        self.assertIn("GROQ_API_KEY=placeholder-groq-key", env_text)
-        self.assertTrue(prompts and "Choose 1-7" in prompts[0])
+        self.assertIn("LOCAL_4GENT_PROVIDER=openai", env_text)
+        self.assertIn("OPENAI_API_KEY=placeholder-openai-key", env_text)
+        self.assertTrue(prompts and "Choose 1-" in prompts[0])
         self.assertTrue(secrets and "hidden" in secrets[0])
-        self.assertNotIn("placeholder-groq-key", "\n".join(out))
+        self.assertNotIn("placeholder-openai-key", "\n".join(out))
+
+    def test_menu_omits_groq(self):
+        self.assertNotIn("groq", [provider for _n, provider, _e, _l in sw.PROVIDERS])
+        out = []
+        sw._prompt_provider(lambda _p: "6", lambda _p: "placeholder-key", out.append)
+        menu = "\n".join(
+            line for line in out if line.strip().startswith(tuple(str(i) for i in range(10)))
+            or line.strip().startswith("1")
+        )
+        self.assertNotIn("Groq", menu)
 
     def test_first_run_local_choice_needs_no_key(self):
         def unexpected_key(_prompt):
@@ -110,7 +129,8 @@ class ConfigureProviderTests(unittest.TestCase):
         out = []
         status = sw.configure_provider(
             self.root, interactive=True,
-            input_fn=lambda _prompt: "1", getpass_fn=unexpected_key, out=out.append,
+            input_fn=lambda _prompt: provider_number("local"),
+            getpass_fn=unexpected_key, out=out.append,
         )
         self.assertEqual(status, "created")
         env_text = (self.root / ".env").read_text(encoding="utf-8")
@@ -118,7 +138,7 @@ class ConfigureProviderTests(unittest.TestCase):
         self.assertTrue(any("local model server" in line for line in out))
 
     def test_invalid_menu_choice_reprompts_then_accepts(self):
-        answers = iter(["99", "3"])
+        answers = iter(["99", provider_number("deepseek")])
         keys = []
         out = []
         status = sw.configure_provider(
@@ -128,7 +148,7 @@ class ConfigureProviderTests(unittest.TestCase):
             out=out.append,
         )
         self.assertEqual(status, "created")
-        self.assertTrue(any("number from 1 to 7" in line for line in out))
+        self.assertTrue(any(f"number from 1 to {len(sw.PROVIDERS)}" in line for line in out))
         env_text = (self.root / ".env").read_text(encoding="utf-8")
         self.assertIn("LOCAL_4GENT_PROVIDER=deepseek", env_text)
         self.assertIn("DEEPSEEK_API_KEY=ds-key", env_text)
@@ -136,7 +156,7 @@ class ConfigureProviderTests(unittest.TestCase):
     def test_skip_choice_creates_default_env(self):
         status = sw.configure_provider(
             self.root, interactive=True,
-            input_fn=lambda _prompt: "7",
+            input_fn=lambda _prompt: provider_number("skip"),
             getpass_fn=lambda _prompt: self.fail("skip should not ask for a key"),
             out=lambda _line: None,
         )
@@ -170,7 +190,7 @@ class ConfigureProviderTests(unittest.TestCase):
         out = []
         status = sw.configure_provider(
             self.root, force=True, interactive=True,
-            input_fn=lambda _prompt: "4",
+            input_fn=lambda _prompt: provider_number("sarvam"),
             getpass_fn=lambda _prompt: "sarvam-new-key",
             out=out.append,
         )
@@ -191,7 +211,7 @@ class ConfigureProviderTests(unittest.TestCase):
         out = []
         status = sw.configure_provider(
             self.root, force=True, interactive=True,
-            input_fn=lambda _prompt: "2",
+            input_fn=lambda _prompt: provider_number("openai"),
             getpass_fn=lambda _prompt: next(keys),
             out=out.append,
         )
@@ -204,7 +224,7 @@ class ConfigureProviderTests(unittest.TestCase):
         out = []
         status = sw.configure_provider(
             self.root, interactive=True,
-            input_fn=lambda _prompt: "6",
+            input_fn=lambda _prompt: provider_number("openai"),
             getpass_fn=lambda _prompt: next(keys),
             out=out.append,
         )
@@ -320,11 +340,12 @@ class HiddenInputTests(unittest.TestCase):
                     patch.object(sw, "_read_windows_clipboard_text", return_value=secret + "\r\n"), \
                     contextlib.redirect_stdout(captured):
                 status = sw.configure_provider(
-                    root, interactive=True, input_fn=lambda _prompt: "2", out=out.append,
+                    root, interactive=True,
+                    input_fn=lambda _prompt: provider_number("openai"), out=out.append,
                 )
             self.assertEqual(status, "created")
             env_text = (root / ".env").read_text(encoding="utf-8")
-            self.assertIn(f"GROQ_API_KEY={secret}", env_text)
+            self.assertIn(f"OPENAI_API_KEY={secret}", env_text)
             displayed = captured.getvalue() + "\n".join(out)
             self.assertNotIn(secret, displayed)
             self.assertIn("*" * len(secret), displayed)

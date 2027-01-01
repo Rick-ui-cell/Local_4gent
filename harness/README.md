@@ -58,9 +58,15 @@ work the same way: `l4g --ui-preview`, `l4g --plain`, `l4g --no-worker`. Open a
 new terminal after the first setup so it picks up the updated `PATH`.
 
 Dependencies are installed once per project folder into `.venv`; later runs
-skip pip when the installed packages already satisfy `requirements.txt`. The
-first-run provider-key prompt is hidden and accepts Ctrl+V paste on Windows
-(each pasted character is shown as `*`, never the key itself).
+skip pip when the installed packages already satisfy `requirements.txt`.
+First-run/update setup uses the Windows PowerShell/WPF splash
+(`scripts\splash.ps1`) with a provider dropdown, masked API key and Show/Hide
+eye button, expandable live details and an explicit Y/N winget prompt when
+Python is missing; it falls back to the console wizard (also the hidden,
+Ctrl+V-friendly key prompt where each pasted character is shown as `*`, never
+the key itself) if PowerShell/WPF is unavailable or `LOCAL_4GENT_NO_SPLASH=1`.
+The shared first-run provider list is in `provider_catalog.json` and omits
+Groq; the Groq backend preset remains available through `.env` or `/model`.
 
 `Uninstall.bat` reverses the setup: it removes the generated `l4g.cmd` and its
 user PATH entry, asks before deleting `.venv`, and deletes local data
