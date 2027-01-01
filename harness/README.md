@@ -50,10 +50,12 @@ Run from the project directory with the existing Bonsai server running:
 python agent.py
 ```
 
-You can optionally create an `l4g.cmd` shim in a directory on your `PATH` that
-changes to the project directory and forwards arguments to `python agent.py`
-(returning its exit code), so previews work the same way:
-`l4g --ui-preview`, `l4g --plain`, `l4g --no-worker`.
+`Local_4gent.bat` (or `setup_wizard.py`) installs an `l4g.cmd` shim in
+`%LOCALAPPDATA%\Local_4gent\bin`, adds that folder to your user `PATH`, and
+runs the project's `.venv\Scripts\python.exe agent.py` from any terminal. It
+forwards arguments and returns the agent's exit code, so previews and options
+work the same way: `l4g --ui-preview`, `l4g --plain`, `l4g --no-worker`. Open a
+new terminal after the first setup so it picks up the updated `PATH`.
 
 ### Terminal appearance
 

@@ -1,0 +1,4 @@
+# Windows batch files rely on CRLF line endings. Keep the exact bytes in git
+# blobs so ZIP downloads and clones on every platform stay double-clickable.
+*.bat -text whitespace=cr-at-eol
+*.cmd -text whitespace=cr-at-eol

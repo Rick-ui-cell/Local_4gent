@@ -41,7 +41,8 @@ unattended permission profiles and bounded local memory.
 - **Windows 10/11** for the full desktop automation, startup-task and Office
   integration. Some core CLI and harness pieces are portable, but this project
   targets Windows.
-- **Python 3.11+** (tested on Python 3.13).
+- **Python 3.11+** (tested on Python 3.13). If Python is missing, the installer
+  shows the exact command to install it.
 - **Brave, Google Chrome or Microsoft Edge** installed for browser automation.
   The agent launches its own automation window and keeps profiles under
   `browser_profile/`.
@@ -49,7 +50,77 @@ unattended permission profiles and bounded local memory.
   `mcp_config.json`.
 - Optional: Tesseract OCR for `pytesseract` text checks on screenshots.
 
-## Installation
+## Install on Windows (two steps)
+
+1. On GitHub, click **Code -> Download ZIP** and extract the ZIP (for example
+   to `Documents\Local_4gent`).
+2. Double-click **`Local_4gent.bat`** in the extracted folder.
+
+The first run sets everything up:
+
+- finds Python 3.11+ and creates a private `.venv` inside the project folder;
+- installs the dependencies from `requirements.txt` (this can take a few
+  minutes);
+- creates `.env` and asks which model provider you want. If you choose a cloud
+  provider, paste its API key when prompted: input is hidden, and the key is
+  saved only in the gitignored `.env` file. An existing `.env` is left
+  untouched;
+- installs the `l4g` command (see below);
+- starts Local_4gent.
+
+On later runs, just double-click `Local_4gent.bat` again: setup is skipped,
+changed requirements are installed automatically, and the app launches
+directly. If anything fails, the window stays open with the error. Arguments
+are forwarded, so `Local_4gent.bat --ui-preview` works too.
+
+No administrator rights, logon tasks, background services or silent software
+installs are added.
+
+### Run with `l4g`
+
+The installer writes `l4g.cmd` to `%LOCALAPPDATA%\Local_4gent\bin` and appends
+that folder to your **user PATH**. Open a **new** terminal (PowerShell,
+Command Prompt or Windows Terminal) after setup and run:
+
+```powershell
+l4g
+l4g --ui-preview
+l4g --plain
+```
+
+`l4g` launches the same `.venv\Scripts\python.exe agent.py`, forwards all
+arguments and returns the same exit code, from any folder. Terminals that were
+already open before setup keep their old PATH, so open a fresh one.
+
+- If another `l4g` command already exists earlier on your PATH, Windows may run
+  that instead; the installer prints a warning if it finds one.
+- Moved the project folder? Double-click `Local_4gent.bat` once in the new
+  location to refresh the `l4g` command.
+- To remove the command, delete `%LOCALAPPDATA%\Local_4gent\bin\l4g.cmd` and
+  remove that folder from your user PATH in Windows Environment Variables.
+
+### First-run provider choices
+
+| Choice | What you need |
+| --- | --- |
+| Local model server (default) | No API key; start a local OpenAI-compatible server at `http://127.0.0.1:8080/v1` before chatting (llama.cpp / Bonsai, LM Studio, vLLM) |
+| Groq / DeepSeek / Sarvam / Gemini / OpenAI | An API key for that provider; paste it at the hidden prompt |
+| Skip for now | Creates a default `.env`; edit it later |
+
+To change the provider or key later, edit `.env`, use `/model` inside the app,
+or run:
+
+```powershell
+.\.venv\Scripts\python.exe setup_wizard.py --configure
+```
+
+Other providers (Ollama, OpenRouter, Together, NVIDIA, OpenCode) are supported
+by editing `.env` directly; see [Model configuration](#model-configuration).
+
+## Manual installation (advanced)
+
+`Local_4gent.bat` automates these steps. Use this section only if you prefer
+to manage the environment yourself.
 
 1. Clone the repository and enter the folder:
 
@@ -91,6 +162,15 @@ unattended permission profiles and bounded local memory.
    OpenAI-compatible server at `http://127.0.0.1:8080/v1`. To use a cloud
    provider, set `LOCAL_4GENT_PROVIDER` and the matching API key. Never commit
    `.env`.
+
+   To let the wizard configure `.env` and install the `l4g` command without
+   touching your manual dependency setup:
+
+   ```powershell
+   .\.venv\Scripts\python.exe setup_wizard.py --skip-install
+   ```
+
+   Add `--no-shim` if you do not want the global `l4g` command.
 
 5. Run a quick check of the test suite (no model or network needed):
 
@@ -158,9 +238,10 @@ are documented in [`V3_RUNTIME.md`](V3_RUNTIME.md) and
 
 ### Background work and startup
 
-- `python agent.py` runs the embedded worker automatically; closing the
-  terminal stops it and marks any in-flight task as interrupted (queued tasks
-  remain and run when you reopen the app). Use `--no-worker` to disable it.
+- `python agent.py` (or `l4g`) runs the embedded worker automatically; closing
+  the terminal stops it and marks any in-flight task as interrupted (queued
+  tasks remain and run when you reopen the app). Use `--no-worker` to disable
+  it.
 - `python agent.py --worker` runs a separate headless worker.
 - `python agent.py --daemon` runs a worker plus a loopback-only HTTP API
   (`127.0.0.1:8770` by default) authenticated with `state/daemon.token`.
@@ -207,6 +288,8 @@ defaulting to `Rick-ui-cell`. Override the credit with
 
 | Path | Purpose |
 | --- | --- |
+| `Local_4gent.bat` | Windows one-click first-run setup and launcher |
+| `setup_wizard.py` | Standard-library helper: dependencies, `.env` prompt, `l4g` command and user PATH |
 | `agent.py` | Interactive CLI/TUI frontend and approval flow |
 | `harness/` | Agent loop, providers, context, permissions, state, memory, daemon, evaluation |
 | `tools.py`, `desktop_tools.py`, `file_tools.py`, `office_tools.py`, `system_tools.py` | Tool implementations |

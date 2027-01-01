@@ -17,7 +17,11 @@ mitigation. You can replace secrets with obvious placeholders.
 
 - API keys belong only in environment variables or the gitignored `.env` file.
   They are never required in source code, SQLite state, traces, screenshots or
-  logs.
+  logs. The first-run wizard asks for a key with hidden input and writes it
+  only to `.env`; it never prints the key or changes an existing `.env`.
+- The installer adds `%LOCALAPPDATA%\Local_4gent\bin` to the per-user `PATH` so
+  the `l4g` command works. It does not request administrator rights, install a
+  logon task or overwrite an unrelated `l4g` command.
 - `.env`, `state/`, `browser_profile/`, `chrome_profile/`, `screenshots/`,
   `traces/` and `*.log` are gitignored. Never commit them.
 - Rotate any key that was ever posted in chat, a screenshot, a commit or a log.
