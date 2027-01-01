@@ -1,8 +1,8 @@
 """Model provider registry, factory and fallback client.
 
-``LOCAL_4GENT_PROVIDER`` selects a preset (``local``, ``ollama``, ``lmstudio``,
-``vllm``, ``openai``, ``anthropic``, ``openrouter``, ``groq``, ``together``,
-``gemini``, ``nvidia``, ``deepseek``, ``sarvam``, ``alibaba``, ``opencode``)
+``LOCAL_4GENT_PROVIDER`` selects a directed provider preset (``local``,
+``ollama``, ``lmstudio``, ``vllm``, ``openai``, ``anthropic``, ``groq``,
+``together``, ``gemini``, ``nvidia``, ``deepseek``, ``sarvam``, ``alibaba``)
 and ``LOCAL_4GENT_FALLBACK`` is an optional
 comma-separated chain tried, in order, when the primary fails before emitting
 any tokens. API keys are read from environment variables and never logged or
@@ -10,12 +10,8 @@ stored in state.
 
 The ``deepseek`` preset targets DeepSeek's official API
 (``https://api.deepseek.com``, default model ``deepseek-flash``, 1M context,
-32K output) and needs ``DEEPSEEK_API_KEY``. The ``opencode`` preset targets
-OpenCode's hosted gateway and requires an explicit ``OPENCODE_API_KEY`` with
-paid/Go access (free-tier chat models only work inside the OpenCode app, and
-Local_4gent never reuses OpenCode's stored login token); optionally set
-``OPENCODE_ORG_ID``. ``LOCAL_4GENT_<PROVIDER>_MODEL`` overrides any preset's
-model.
+32K output) and needs ``DEEPSEEK_API_KEY``. ``LOCAL_4GENT_<PROVIDER>_MODEL``
+overrides any preset's model.
 """
 from __future__ import annotations
 
@@ -83,10 +79,6 @@ PROVIDERS: dict[str, ProviderSpec] = {
             "claude-sonnet-4-5)."
         ),
     ),
-    "openrouter": ProviderSpec(
-        "openrouter", "openai", "https://openrouter.ai/api/v1", "",
-        api_key_env="OPENROUTER_API_KEY", description="OpenRouter (requires OPENROUTER_API_KEY and a model).",
-    ),
     "groq": ProviderSpec(
         "groq", "openai", "https://api.groq.com/openai/v1", "qwen/qwen3.8-27b",
         api_key_env="GROQ_API_KEY", default_num_ctx=131_072,
@@ -142,19 +134,10 @@ PROVIDERS: dict[str, ProviderSpec] = {
             "with LOCAL_4GENT_ALIBABA_BASE_URL)."
         ),
     ),
-    "opencode": ProviderSpec(
-        "opencode", "openai", "https://opencode.ai/inference/openai/v1",
-        "deepseek-v4.1-flash-free", api_key_env="OPENCODE_API_KEY",
-        description=(
-            "OpenCode-hosted endpoint (requires OPENCODE_API_KEY with paid/Go access "
-            "and optional OPENCODE_ORG_ID; free-tier models are OpenCode-app only)."
-        ),
-    ),
 }
 _ALIASES = {
     "openai-compatible": "local", "llamacpp": "local", "bonsai": "local",
     "deepseek-api": "deepseek", "ds": "deepseek",
-    "opencode-deepseek": "opencode",
     "google": "gemini", "gemini-hydrogen": "gemini", "hydrogen": "gemini",
     "nim": "nvidia", "kimi": "nvidia", "moonshot": "nvidia",
     "sarvam-ai": "sarvam", "sarvamai": "sarvam", "token-factory": "sarvam",
@@ -246,10 +229,6 @@ def describe_provider(name: str | None = None, env: dict | None = None, **overri
         model = model or env.get(f"LOCAL_4GENT_{upper}_MODEL") or spec.model
         if api_key is None:
             api_key = env.get(spec.api_key_env, "") if spec.api_key_env else ""
-        if spec.name == "opencode":
-            org_id = str(env.get("OPENCODE_ORG_ID") or "").strip()
-            if org_id:
-                extra_headers["x-opencode-org-id"] = org_id
         if spec.name == "sarvam" and api_key:
             # Sarvam's native auth header, sent alongside the OpenAI-style
             # Bearer header that its V2 endpoint also accepts.
@@ -257,11 +236,6 @@ def describe_provider(name: str | None = None, env: dict | None = None, **overri
     if not str(model).strip() and name not in {"vllm", "lmstudio"}:
         raise ProviderError(f"Provider '{name}' needs a model (set LOCAL_4GENT_{upper}_MODEL or pass --model).")
     if spec.api_key_env and not spec.local and not str(api_key).strip():
-        if spec.name == "opencode":
-            raise ProviderError(
-                "Provider 'opencode' requires OPENCODE_API_KEY (an OpenCode Console paid/Go "
-                "API key; free-tier chat models only work inside the OpenCode app)."
-            )
         raise ProviderError(f"Provider '{name}' requires an API key in {spec.api_key_env}.")
     local = spec.local or base_url.split("://", 1)[-1].split("/", 1)[0].split(":", 1)[0].lower() in {
         "localhost", "127.0.0.1", "::1", "[::1]",

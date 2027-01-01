@@ -69,14 +69,13 @@ LLM_ALLOW_REMOTE_VISION = os.environ.get("LLM_ALLOW_REMOTE_VISION", "0") == "1"
 # Provider abstraction: groq (default cloud Qwen, 131K), local (Bonsai, probed
 # actual server context), ollama, lmstudio, vllm, openai, anthropic (native
 # Messages API: claude-sonnet-4-5, 200K context, ANTHROPIC_API_KEY),
-# openrouter, together, gemini (Google Gemini API; default model
-# gemini-4-hydrogen), nvidia (NVIDIA API Catalog; default model
-# moonshotai/kimi-k3.1-pro), deepseek (official DeepSeek API: deepseek-flash,
-# 1M context, DEEPSEEK_API_KEY), sarvam (Sarvam Token Factory V2:
+# together, gemini (Google Gemini API; default model gemini-4-hydrogen),
+# nvidia (NVIDIA API Catalog; default model moonshotai/kimi-k3.1-pro),
+# deepseek (official DeepSeek API: deepseek-flash, 1M context,
+# DEEPSEEK_API_KEY), sarvam (Sarvam Token Factory V2:
 # deepseekv4.1-flash-1214, 1M context, SARVAM_API_KEY; also serves sarvam-105b,
 # glm5.3-flash, gemma4, kimi-k3.1-pro), alibaba (DashScope OpenAI-compatible
-# endpoint: qwen-plus, DASHSCOPE_API_KEY), opencode (OpenCode Console with
-# OPENCODE_API_KEY paid/Go access).
+# endpoint: qwen-plus, DASHSCOPE_API_KEY).
 # Optional comma-separated fallback via LOCAL_4GENT_FALLBACK.
 
 # ── Agent loop ────────────────────────────────────────────────────────────────

@@ -146,8 +146,6 @@ class ProviderTests(unittest.TestCase):
         self.assertFalse(client.vision_enabled)
         with self.assertRaisesRegex(ProviderError, "OPENAI_API_KEY"):
             describe_provider("openai", {})
-        with self.assertRaisesRegex(ProviderError, "model"):
-            describe_provider("openrouter", {"OPENROUTER_API_KEY": "k"})
         cfg = describe_provider("openai", {"OPENAI_API_KEY": "sk-test", "LOCAL_4GENT_OPENAI_MODEL": "gpt-x"})
         self.assertEqual((cfg.model, cfg.base_url, cfg.local), ("gpt-x", "https://api.openai.com/v1", False))
         self.assertTrue(cfg.info()["api_key_set"])
@@ -226,42 +224,13 @@ class ProviderTests(unittest.TestCase):
         self.assertEqual(local.num_ctx, config.LLM_NUM_CTX)
         self.assertEqual(local.max_tokens, 4096)
 
-    def test_opencode_requires_explicit_api_key_and_never_reuses_login(self):
-        self.assertEqual(providers.resolve_name("opencode-deepseek"), "opencode")
-        # OpenCode's stored login token is never imported by Local_4gent.
-        self.assertFalse(hasattr(providers, "_active_opencode_credential"))
-        with self.assertRaisesRegex(ProviderError, "OPENCODE_API_KEY"):
-            describe_provider("opencode", {})
-        with self.assertRaisesRegex(ProviderError, "OPENCODE_API_KEY"):
-            describe_provider("opencode", {"OPENCODE_ORG_ID": "org_only"})
-        cfg = describe_provider(
-            "opencode",
-            {"OPENCODE_API_KEY": "st-test", "OPENCODE_ORG_ID": "org_123"},
-        )
-        self.assertEqual(
-            (cfg.provider, cfg.kind, cfg.base_url, cfg.model, cfg.local),
-            ("opencode", "openai", "https://opencode.ai/inference/openai/v1",
-             "deepseek-v4.1-flash-free", False),
-        )
-        self.assertEqual(cfg.extra_headers, {"x-opencode-org-id": "org_123"})
-        self.assertNotIn("st-test", json.dumps(cfg.info()))
-        self.assertEqual(cfg.info()["extra_headers"], ["x-opencode-org-id"])
-        client = build_client(cfg)
-        self.assertFalse(client.vision_enabled)
-        headers = client._headers()
-        self.assertEqual(headers["Authorization"], "Bearer st-test")
-        self.assertEqual(headers["x-opencode-org-id"], "org_123")
-        override = describe_provider(
-            "opencode",
-            {"OPENCODE_API_KEY": "k", "LOCAL_4GENT_OPENCODE_MODEL": "deepseek-v4.1-flash"},
-        )
-        self.assertEqual(override.model, "deepseek-v4.1-flash")
-        # Health checks and model listing forward the org header.
-        opener = FakeOpener(payload={"data": [{"id": "deepseek-v4.1-flash-free"}]})
-        self.assertTrue(check_provider(cfg, opener=opener.open))
-        self.assertEqual(opener.requests[0].get_header("X-opencode-org-id"), "org_123")
-        self.assertEqual(list_models(cfg, opener=opener.open), ["deepseek-v4.1-flash-free"])
-        self.assertEqual(opener.requests[-1].get_header("X-opencode-org-id"), "org_123")
+    def test_gateway_presets_are_not_offered(self):
+        with self.assertRaisesRegex(ProviderError, "Unknown provider"):
+            describe_provider("opencode", {"OPENCODE_API_KEY": "st-test"})
+        with self.assertRaisesRegex(ProviderError, "Unknown provider"):
+            describe_provider("openrouter", {"OPENROUTER_API_KEY": "k"})
+        self.assertNotIn("opencode", {item["name"] for item in providers.list_providers()})
+        self.assertNotIn("openrouter", {item["name"] for item in providers.list_providers()})
 
     def test_gemini_hydrogen_preset(self):
         self.assertEqual(providers.resolve_name("google"), "gemini")

@@ -127,13 +127,11 @@ _MODEL_OPTIONS = (
     Suggestion("groq", "Groq Cloud (qwen/qwen3.8-27b)", "PROVIDER"),
     Suggestion("gemini", "Google Gemini API", "PROVIDER"),
     Suggestion("openai", "OpenAI API", "PROVIDER"),
-    Suggestion("openrouter", "OpenRouter", "PROVIDER"),
     Suggestion("sarvam", "Sarvam Token Factory (DeepSeek V4.1 Flash 1214)", "PROVIDER"),
     Suggestion("together", "Together AI", "PROVIDER"),
     Suggestion("ollama", "Native Ollama server", "PROVIDER"),
     Suggestion("lmstudio", "LM Studio local server", "PROVIDER"),
     Suggestion("vllm", "vLLM local server", "PROVIDER"),
-    Suggestion("opencode", "OpenCode-hosted endpoint", "PROVIDER"),
 )
 _PERSONA_OPTIONS = (
     Suggestion("rebecca", "Energetic, blunt reply style (optional)", "PERSONA"),

@@ -31,16 +31,6 @@
       "description": "Sarvam Token Factory"
     },
     {
-      "slug": "openrouter",
-      "label": "OpenRouter",
-      "api_env": "OPENROUTER_API_KEY",
-      "requires_key": true,
-      "local": false,
-      "model_env": "LOCAL_4GENT_OPENROUTER_MODEL",
-      "model_default": "openrouter/auto",
-      "description": "OpenRouter (auto-routed default model)"
-    },
-    {
       "slug": "deepseek",
       "label": "DeepSeek",
       "api_env": "DEEPSEEK_API_KEY",
@@ -89,16 +79,6 @@
       "model_env": "LOCAL_4GENT_TOGETHER_MODEL",
       "model_default": "meta-llama/Llama-3.3-70B-Instruct-Turbo",
       "description": "Together AI"
-    },
-    {
-      "slug": "opencode",
-      "label": "OpenCode",
-      "api_env": "OPENCODE_API_KEY",
-      "requires_key": true,
-      "local": false,
-      "model_env": "",
-      "model_default": "",
-      "description": "OpenCode hosted gateway"
     },
     {
       "slug": "nvidia",

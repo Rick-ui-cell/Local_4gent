@@ -38,9 +38,11 @@ class ProviderCatalogTests(unittest.TestCase):
         slugs = catalog.provider_slugs()
         self.assertNotIn("groq", slugs)
         self.assertEqual(len(slugs), len(set(slugs)))
+        self.assertNotIn("openrouter", slugs)
+        self.assertNotIn("opencode", slugs)
         for slug in (
-            "openai", "anthropic", "sarvam", "openrouter", "deepseek",
-            "alibaba", "ollama", "vllm", "together", "opencode", "nvidia",
+            "openai", "anthropic", "sarvam", "deepseek",
+            "alibaba", "ollama", "vllm", "together", "nvidia",
             "gemini", "local", "lmstudio", "skip",
         ):
             self.assertIn(slug, slugs)
@@ -211,23 +213,16 @@ class ApplyProviderSelectionTests(unittest.TestCase):
             sw.apply_provider_selection(self.root, "openai", "bad key\nvalue", out=lambda _l: None)
         self.assertFalse((self.root / ".env").exists())
 
-    def test_model_defaults_written_for_openrouter_and_together(self):
-        sw.apply_provider_selection(
-            self.root, "openrouter", "or-test-key", out=lambda _l: None,
-        )
+    def test_model_defaults_written_for_together(self):
+        sw.apply_provider_selection(self.root, "together", "tg-test-key", out=lambda _l: None)
         text = (self.root / ".env").read_text(encoding="utf-8")
-        self.assertIn("LOCAL_4GENT_PROVIDER=openrouter", text)
-        self.assertIn("LOCAL_4GENT_OPENROUTER_MODEL=openrouter/auto", text)
-        self.assertNotIn("or-test-key", "\n".join(
-            line for line in text.splitlines() if not line.startswith("OPENROUTER_API_KEY=")
-        ))
-
-        other = Path(tempfile.mkdtemp())
-        self.addCleanup(shutil.rmtree, other, True)
-        (other / ".env.example").write_text(EXAMPLE_ENV, encoding="utf-8")
-        sw.apply_provider_selection(other, "together", "tg-test-key", out=lambda _l: None)
-        text = (other / ".env").read_text(encoding="utf-8")
+        self.assertIn("LOCAL_4GENT_PROVIDER=together", text)
         self.assertIn("LOCAL_4GENT_TOGETHER_MODEL=meta-llama/Llama-3.3-70B-Instruct-Turbo", text)
+        self.assertNotIn("tg-test-key", "\n".join(
+            line for line in text.splitlines() if not line.startswith("TOGETHER_API_KEY=")
+        ))
+        with self.assertRaisesRegex(sw.SetupError, "Unknown provider"):
+            sw.apply_provider_selection(self.root, "openrouter", "x", out=lambda _l: None, force=True)
 
     def test_existing_env_is_preserved_even_with_force(self):
         existing = "LOCAL_4GENT_PROVIDER=deepseek\nDEEPSEEK_API_KEY=keep-me\nCUSTOM=1\n"
@@ -491,7 +486,7 @@ class BatchAndSplashStaticTests(unittest.TestCase):
             capture_output=True, text=True, timeout=60,
         )
         self.assertEqual(completed.returncode, 0, completed.stderr)
-        self.assertIn("splash-ok providers=15", completed.stdout)
+        self.assertIn("splash-ok providers=13", completed.stdout)
 
     def test_unrelated_bats_remain_crlf_and_ascii(self):
         for name in ("Local_4gent.bat", "Uninstall.bat"):

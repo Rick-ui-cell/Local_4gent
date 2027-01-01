@@ -1004,7 +1004,7 @@ class OpenAIClient:
         if self._is_deepseek_api():
             return True
         provider = str(getattr(self, "provider", "") or "").lower()
-        return provider in {"opencode", "sarvam"} and "deepseek" in str(self.model or "").lower()
+        return provider == "sarvam" and "deepseek" in str(self.model or "").lower()
 
     def _encode_messages(self, messages: list[Message], include_reasoning: bool = False) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []

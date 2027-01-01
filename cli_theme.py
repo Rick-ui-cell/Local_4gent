@@ -134,8 +134,8 @@ _SLASH_COMMANDS = (
 _SLASH_OPTIONS = {
     "/theme": ("aurora", "ember", "daylight"),
     "/reasoning": ("low", "medium", "high", "xhigh", "default"),
-    "/model": ("local", "deepseek", "groq", "gemini", "openai", "openrouter",
-               "sarvam", "together", "ollama", "lmstudio", "vllm", "opencode", "default"),
+    "/model": ("local", "deepseek", "groq", "gemini", "openai",
+               "sarvam", "together", "ollama", "lmstudio", "vllm", "default"),
     "/persona": ("rebecca", "off", "list"),
     "/worker": ("status", "on", "off", "run"),
     "/memory": ("show", "clear", "auto"),

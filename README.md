@@ -18,10 +18,10 @@ unattended permission profiles and bounded local memory.
 
 - **Interactive CLI/TUI** with command palette, themes, foldable tool/thought
   blocks, a background-task dock and streamed replies.
-- **Model providers**: local OpenAI-compatible servers (llama.cpp / Bonsai,
-  Ollama, LM Studio, vLLM) and cloud APIs (OpenAI, Anthropic, Sarvam,
-  OpenRouter, DeepSeek, Alibaba DashScope, Together, OpenCode, NVIDIA, Gemini,
-  plus Groq via `.env`). Optional fallback chain.
+- **Model providers**: local servers (llama.cpp / Bonsai, Ollama, LM Studio,
+  vLLM) and direct cloud APIs (OpenAI, Anthropic, Sarvam, DeepSeek, Alibaba
+  DashScope, Together AI, NVIDIA, Gemini, plus Groq via `.env`). Optional
+  fallback chain.
 - **Browser automation** through Patchright (default) or Playwright, in a
   separate agent-owned persistent browser profile — never your personal browser
   window. Login walls, 2FA, CAPTCHA and anti-bot gates pause for a human.
@@ -155,14 +155,14 @@ py -3 setup_wizard.py --uninstall
 ### First-run provider choices
 
 The splash and console wizard share the same first-run provider list
-(`provider_catalog.json`), which intentionally omits Groq. The single dropdown
-offers: OpenAI, Anthropic, Sarvam AI, OpenRouter, DeepSeek, Alibaba (DashScope),
-Ollama, vLLM, Together AI, OpenCode, NVIDIA, Gemini, Local model server,
-LM Studio and Skip for now.
+(`provider_catalog.json`), which lists direct providers only and intentionally
+omits Groq and third-party gateways. The single dropdown offers: OpenAI,
+Anthropic, Sarvam AI, DeepSeek, Alibaba (DashScope), Ollama, vLLM, Together AI,
+NVIDIA, Gemini, Local model server, LM Studio and Skip for now.
 
 | Choice | What you need |
 | --- | --- |
-| OpenAI / Anthropic / Sarvam AI / OpenRouter / DeepSeek / Alibaba (DashScope) / Together AI / OpenCode / NVIDIA / Gemini | An API key for that provider; type or paste it (masked with `*`, eye button to show/hide). OpenRouter and Together get a default model written to `.env` |
+| OpenAI / Anthropic / Sarvam AI / DeepSeek / Alibaba (DashScope) / Together AI / NVIDIA / Gemini | An API key for that provider; type or paste it (masked with `*`, eye button to show/hide). Together gets a default model written to `.env` |
 | Local model server / LM Studio / vLLM / Ollama | No API key; start the matching local server. vLLM and LM Studio auto-detect the loaded model from `/models` |
 | Skip for now | Creates a default `.env`; edit it later |
 
@@ -264,12 +264,11 @@ traces/logs.
 | LM Studio / vLLM | `lmstudio` / `vllm` | local OpenAI-compatible servers; model auto-detected from `/models` |
 | OpenAI | `openai` | `OPENAI_API_KEY`; default `gpt-4.1-mini` |
 | Anthropic | `anthropic` | `ANTHROPIC_API_KEY`; native Messages API, default `claude-sonnet-4-5` |
-| OpenRouter / Together | `openrouter` / `together` | `OPENROUTER_API_KEY` / `TOGETHER_API_KEY`; wizard writes a default model (`LOCAL_4GENT_*_MODEL` overrides) |
+| Together AI | `together` | `TOGETHER_API_KEY`; wizard writes a default model (`LOCAL_4GENT_TOGETHER_MODEL` overrides) |
 | DeepSeek | `deepseek` | `DEEPSEEK_API_KEY`; default `deepseek-flash` |
 | Sarvam Token Factory | `sarvam` | `SARVAM_API_KEY` |
 | Alibaba DashScope | `alibaba` | `DASHSCOPE_API_KEY`; OpenAI-compatible endpoint, default `qwen-plus` |
 | Gemini / NVIDIA | `gemini` / `nvidia` | respective API key env var |
-| OpenCode gateway | `opencode` | `OPENCODE_API_KEY`; optional `OPENCODE_ORG_ID` |
 | Groq (backend only) | `groq` | `GROQ_API_KEY` (code default provider; omitted from first-run UI) |
 
 Inside the app, `/model` shows the active provider/model/endpoint and whether
