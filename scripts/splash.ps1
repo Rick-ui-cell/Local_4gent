@@ -1,4 +1,4 @@
-param([switch]$ValidateOnly)
+param([switch]$ValidateOnly, [switch]$SelfTest)
 
 # Local_4gent Windows bootstrap splash (PowerShell + WPF, zero extra installs).
 # The splash only drives the real stdlib/pip setup in setup_wizard.py. It never
@@ -102,62 +102,61 @@ function Find-PythonExe {
 '@
 
 $BackgroundHelpers = @'
-function Read-SharedText {
-    param([string]$Path)
-    if (-not (Test-Path -LiteralPath $Path)) { return "" }
-    try {
-        $fs = [System.IO.File]::Open($Path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
-        try {
-            $reader = New-Object System.IO.StreamReader($fs, [System.Text.Encoding]::UTF8, $true)
-            return $reader.ReadToEnd()
-        } finally { $fs.Dispose() }
-    } catch { return "" }
-}
-
-function Emit-NewProcessLines {
-    param([string]$Path, [ref]$Seen, [string]$Prefix, [scriptblock]$OnLine)
-    $text = Read-SharedText -Path $Path
-    if ([string]::IsNullOrEmpty($text)) { return }
-    $parts = [string[]]($text -split "`r?`n")
-    $complete = $parts.Length - 1
-    if ($complete -le $Seen.Value) { return }
-    for ($i = $Seen.Value; $i -lt $complete; $i++) {
-        $line = [string]$parts[$i]
-        if ($line.Length -gt 0) { & $OnLine ($Prefix + $line) }
-    }
-    $Seen.Value = $complete
-}
-
 function Invoke-StreamedProcess {
     param([string]$FilePath, [string]$Arguments, [string]$WorkingDirectory, [scriptblock]$OnLine)
-    $outFile = [System.IO.Path]::GetTempFileName()
-    $errFile = [System.IO.Path]::GetTempFileName()
+    $psi = New-Object System.Diagnostics.ProcessStartInfo
+    $psi.FileName = $FilePath
+    $psi.Arguments = $Arguments
+    if ($WorkingDirectory) { $psi.WorkingDirectory = $WorkingDirectory }
+    $psi.UseShellExecute = $false
+    $psi.CreateNoWindow = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    try { $psi.StandardOutputEncoding = [System.Text.Encoding]::UTF8 } catch {}
+    try { $psi.StandardErrorEncoding = [System.Text.Encoding]::UTF8 } catch {}
+    $proc = New-Object System.Diagnostics.Process
+    $proc.StartInfo = $psi
     try {
-        $params = @{
-            FilePath = $FilePath
-            ArgumentList = $Arguments
-            RedirectStandardOutput = $outFile
-            RedirectStandardError = $errFile
-            PassThru = $true
-            WindowStyle = "Hidden"
+        if (-not $proc.Start()) {
+            throw ("Could not start process: " + $FilePath)
         }
-        if ($WorkingDirectory) { $params.WorkingDirectory = $WorkingDirectory }
-        $proc = Start-Process @params
-        $outSeen = 0
-        $errSeen = 0
-        while (-not $proc.HasExited) {
-            Emit-NewProcessLines -Path $outFile -Seen ([ref]$outSeen) -Prefix "" -OnLine $OnLine
-            Emit-NewProcessLines -Path $errFile -Seen ([ref]$errSeen) -Prefix "stderr: " -OnLine $OnLine
-            Start-Sleep -Milliseconds 180
+        $stderrTask = $proc.StandardError.ReadToEndAsync()
+        while (-not $proc.StandardOutput.EndOfStream) {
+            $line = $proc.StandardOutput.ReadLine()
+            if ($null -ne $line -and $line.Length -gt 0) { & $OnLine $line }
         }
-        Emit-NewProcessLines -Path $outFile -Seen ([ref]$outSeen) -Prefix "" -OnLine $OnLine
-        Emit-NewProcessLines -Path $errFile -Seen ([ref]$errSeen) -Prefix "stderr: " -OnLine $OnLine
-        return $proc.ExitCode
+        $proc.WaitForExit()
+        try {
+            $stderrText = $stderrTask.Result
+            if (-not [string]::IsNullOrEmpty($stderrText)) {
+                foreach ($raw in ($stderrText -split "`r?`n")) {
+                    if ($raw.Length -gt 0) { & $OnLine ("stderr: " + $raw) }
+                }
+            }
+        } catch {}
+        return [int]$proc.ExitCode
     } finally {
-        Remove-Item -LiteralPath $outFile,$errFile -Force -ErrorAction SilentlyContinue
+        try { $proc.Dispose() } catch {}
     }
 }
 '@
+
+if ($SelfTest) {
+    $probe = [scriptblock]::Create($BackgroundHelpers)
+    . $probe
+    $lines = New-Object System.Collections.ArrayList
+    $exitCode = Invoke-StreamedProcess -FilePath $env:ComSpec -Arguments '/d /c "echo self-test-line & echo self-test-error 1>&2 & exit /b 7"' -WorkingDirectory $script:ProjectRoot -OnLine {
+        param($Line)
+        [void]$lines.Add([string]$Line)
+    }
+    $joined = ($lines -join "`n")
+    if ($exitCode -ne 7 -or $joined -notmatch "self-test-line" -or $joined -notmatch "stderr: self-test-error") {
+        [Console]::Error.WriteLine(("splash-selftest-failed exit={0} lines={1}" -f $exitCode, $joined))
+        exit 1
+    }
+    Write-Output ("splash-selftest-ok exit={0}" -f $exitCode)
+    exit 0
+}
 
 $catalogPath = Join-Path $script:ProjectRoot "provider_catalog.json"
 $logoPath = Join-Path $PSScriptRoot "splash_logo.json"
@@ -903,7 +902,10 @@ $Sync.Pct = 5
 Add-Log "[bootstrap] starting winget install: Python.Python.3.13 (user scope)"
 $exitCode = 1
 try {
-    $exitCode = Invoke-StreamedProcess -FilePath "winget" -Arguments 'install -e --id Python.Python.3.13 --scope user --accept-source-agreements --accept-package-agreements' -WorkingDirectory $ProjectRoot -OnLine {
+    $wingetCommand = Get-Command "winget" -ErrorAction SilentlyContinue | Select-Object -First 1
+    $wingetPath = "winget"
+    if ($null -ne $wingetCommand -and $wingetCommand.Source) { $wingetPath = [string]$wingetCommand.Source }
+    $exitCode = Invoke-StreamedProcess -FilePath $wingetPath -Arguments 'install -e --id Python.Python.3.13 --scope user --accept-source-agreements --accept-package-agreements' -WorkingDirectory $ProjectRoot -OnLine {
         param($Line)
         Add-Log ("winget: " + $Line)
         $Sync.Ticker = ("winget: " + $Line)
@@ -977,7 +979,7 @@ try {
         }
         if ($code -ne 0 -or -not (Test-Path -LiteralPath $venvPython)) {
             $dir = Join-Path $ProjectRoot ".venv"
-            throw ("Could not create the Python environment in " + $dir + " (exit code " + $code + "). Check that the folder is writable, then try again.")
+            throw ("Could not create the Python environment in " + $dir + " (python -m venv exit code " + $code + "). Check the Details log for the exact error; make sure the folder is writable, then try again.")
         }
         Add-Log "[bootstrap] .venv created"
     }

@@ -474,6 +474,21 @@ class BatchAndSplashStaticTests(unittest.TestCase):
         self.assertNotIn("Out-File", text)
         self.assertNotIn("Set-Content", text)
 
+    def test_splash_ps1_streamed_process_returns_real_nonzero_exit_code(self):
+        powershell = shutil.which("powershell.exe") or shutil.which("powershell")
+        if not powershell:
+            self.skipTest("Windows PowerShell is not available")
+        completed = subprocess.run(
+            [
+                powershell, "-NoProfile", "-ExecutionPolicy", "Bypass",
+                "-File", str(REPO_ROOT / "scripts" / "splash.ps1"), "-SelfTest",
+            ],
+            capture_output=True, text=True, timeout=60,
+        )
+        self.assertEqual(completed.returncode, 0, completed.stderr)
+        self.assertIn("splash-selftest-ok exit=7", completed.stdout)
+        self.assertNotIn("exit code )", completed.stderr)
+
     def test_splash_ps1_loads_xaml_and_catalog_when_powershell_exists(self):
         powershell = shutil.which("powershell.exe") or shutil.which("powershell")
         if not powershell:
