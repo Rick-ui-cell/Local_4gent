@@ -175,8 +175,8 @@ def _agent_config():
         max_history_messages=config.MAX_HISTORY_MESSAGES,
         compact_at=getattr(config, "COMPACT_AT", 0.90),
         verification_repeat_limit=getattr(config, "VERIFICATION_REPEAT_LIMIT", 2),
-        verification_streak_warn=getattr(config, "VERIFICATION_STREAK_WARN", 4),
-        verification_streak_limit=getattr(config, "VERIFICATION_STREAK_LIMIT", 6),
+        verification_streak_warn=getattr(config, "VERIFICATION_STREAK_WARN", 3),
+        verification_streak_limit=getattr(config, "VERIFICATION_STREAK_LIMIT", 4),
     )
 
 

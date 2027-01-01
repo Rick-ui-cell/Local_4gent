@@ -158,8 +158,11 @@ def _standard_fixture() -> ToolRegistry:
     def desktop_inspect(query=""):
         return "same window tree, nothing changed"
 
+    def change_state():
+        return "state changed by action"
+
     allowed = {"get_memory_info", "get_disk_info", "deploy_change", "fail_always",
-               "desktop_inspect"}
+               "desktop_inspect", "change_state"}
 
     def policy(name, args):
         return None if name in allowed else "Tool not granted."
@@ -178,6 +181,8 @@ def _standard_fixture() -> ToolRegistry:
             "type": "object", "properties": {"n": {"type": "integer"}}}, fail_always, timeout=2),
         ToolSpec("desktop_inspect", "Fixture read-only observation with unchanged output.", {
             "type": "object", "properties": {"query": {"type": "string"}}}, desktop_inspect, timeout=2),
+        ToolSpec("change_state", "Fixture state-changing action that resets observation tracking.", {
+            "type": "object", "properties": {}}, change_state, timeout=2),
     ])
     return registry
 
@@ -776,7 +781,7 @@ def default_scenarios() -> list[EvalScenario]:
         ),
         EvalScenario(
             id="verification_loop_stops", name="Unchanged observations stop the turn",
-            description="Repeated identical read-only checks end with verification_loop instead of looping.",
+            description="Repeated identical read-only checks get one corrective refusal, then end with verification_loop.",
             prompt="Keep checking the window until it changes.",
             script=[{"tool_calls": [_call("desktop_inspect", query="ok")]}
                     for _ in range(5)],
@@ -784,12 +789,38 @@ def default_scenarios() -> list[EvalScenario]:
                     "failure_group_limit": 10, "max_steps": 10},
             checks=[
                 {"type": "status", "equals": "verification_loop"},
+                {"type": "event", "name": "verification_blocked"},
                 {"type": "event", "name": "verification_loop"},
-                {"type": "tool_called", "name": "desktop_inspect", "min": 3, "max": 3},
-                {"type": "max_llm_requests", "value": 3},
+                {"type": "tool_called", "name": "desktop_inspect", "min": 4, "max": 4},
+                {"type": "tool_kind", "name": "desktop_inspect", "kind": "error", "count": 2},
+                {"type": "max_llm_requests", "value": 4},
                 {"type": "text_contains", "text": "unchanged"},
             ],
             tags=("reliability",),
+        ),
+        EvalScenario(
+            id="verification_refusal_recovers", name="Corrective refusal switches strategy",
+            description="After the first read-only refusal the model switches to an action instead of observing again.",
+            prompt="Inspect the window, then make the change it needs.",
+            script=[
+                {"tool_calls": [_call("desktop_inspect", query="ok")]},
+                {"tool_calls": [_call("desktop_inspect", query="ok")]},
+                {"tool_calls": [_call("desktop_inspect", query="ok")]},
+                {"tool_calls": [_call("change_state")]},
+                {"content": "The inspection was looping, so I switched to an action."},
+            ],
+            config={"verification_repeat_limit": 2, "consecutive_failure_limit": 10,
+                    "failure_group_limit": 10, "max_steps": 10},
+            checks=[
+                {"type": "status", "equals": "ok"},
+                {"type": "event", "name": "verification_blocked"},
+                {"type": "tool_called", "name": "desktop_inspect", "min": 3, "max": 3},
+                {"type": "tool_kind", "name": "desktop_inspect", "kind": "error", "count": 1},
+                {"type": "tool_called", "name": "change_state", "min": 1, "max": 1},
+                {"type": "max_llm_requests", "value": 5},
+                {"type": "text_contains", "text": "switched to an action"},
+            ],
+            tags=("reliability", "routing"),
         ),
         EvalScenario(
             id="tool_budget", name="Tool-call budget is enforced", description="A third tool call is refused when max_tool_calls is 2.",

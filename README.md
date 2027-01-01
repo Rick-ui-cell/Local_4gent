@@ -14,6 +14,10 @@ unattended permission profiles and bounded local memory.
 > task needs. See [Security](#security-and-privacy) below and
 > [`SECURITY.md`](SECURITY.md).
 
+![Local_4gent drawing a pencil in Paint](assets/demo-pencil.gif)
+
+*Recorded demo: "Open a new blank Paint canvas and draw a pencil."*
+
 ## Features
 
 - **Interactive CLI/TUI** with command palette, themes, foldable tool/thought
@@ -26,8 +30,15 @@ unattended permission profiles and bounded local memory.
   separate agent-owned persistent browser profile — never your personal browser
   window. Login walls, 2FA, CAPTCHA and anti-bot gates pause for a human.
 - **Windows desktop automation** with Windows UI Automation, visual inspection,
-  bounded budgets and risk tiers. Blocks browser windows, protected inputs and
-  obvious destructive/payment/send actions.
+  native monitor layout/DPI diagnostics, bounded budgets and risk tiers. Blocks
+  browser windows, protected inputs and obvious destructive/payment/send
+  actions.
+- **Unified action surfaces**: shell, API and GUI tools with one approval policy
+  and read-only loop guard. Ordinary commands run in a persistent PowerShell
+  session; multi-line `.ps1`/`.py` file scripts run with bounded timeouts; REST
+  calls can inject credentials through `${ENV:NAME}` header references without
+  writing secrets into arguments or output; a corrective strategy-switch refusal
+  stops repeated no-progress inspection before the turn is terminated.
 - **Persistent local state** in SQLite: sessions, task queue/schedules, and
   bounded Hermes-style memory (`memory` + `user` stores) with session search.
 - **Background work**: an embedded in-terminal worker plus optional `--worker`
@@ -313,7 +324,9 @@ are documented in [`V3_RUNTIME.md`](V3_RUNTIME.md) and
 ## Security and privacy
 
 - **Approval gates:** external sends, uploads, account changes and destructive
-  actions require explicit human approval. Payment-like actions require exact
+  actions require explicit human approval. This includes `POST`/`PUT`/`PATCH`/
+  `DELETE` API requests and PowerShell scripts that contain destructive commands
+  (approval is bound to the exact file hash). Payment-like actions require exact
   confirmation and a single-use token. The model cannot approve its own
   pending action.
 - **Browsers:** Local_4gent drives only its own persistent automation profile

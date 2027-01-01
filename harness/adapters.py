@@ -38,6 +38,8 @@ TIMEOUTS = {
     "desktop_wait": 28.0,       # wait caps at 15s + capture/poll overhead
     "set_wallpaper": 120.0,
     "terminal_run": 90.0,
+    "powershell_run_script": 150.0,  # script cap is 120s
+    "api_request": 80.0,             # request cap is 60s
     "outlook_send_email": 120.0,
     "excel_read_range": 90.0,
     "powerpoint_create": 120.0,
@@ -49,7 +51,10 @@ TIMEOUTS = {
 # give the registry enough room to let the tool enforce its own limit.
 TIMEOUT_FROM_ARGS = {
     "terminal_run": lambda args: float(args.get("timeout", 30)) + 15.0,
+    "powershell_run_script": lambda args: float(args.get("timeout", 30)) + 20.0,
+    "api_request": lambda args: float(args.get("timeout", 20)) + 15.0,
     "wait": lambda args: float(args.get("seconds", 5)) + 10.0,
+    "open_application": lambda args: float(args.get("wait_seconds", 0)) + 30.0,
 }
 
 

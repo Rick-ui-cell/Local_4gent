@@ -118,6 +118,31 @@ class RegistryTests(unittest.TestCase):
         self.assertEqual(result.kind, ToolKind.OK)
         self.assertIn("n=4", result.content)
 
+    def test_coerces_json_object_string(self):
+        registry = ToolRegistry()
+        seen = {}
+        registry.add(ToolSpec(
+            "object_tool", "accepts an object",
+            {"type": "object", "properties": {"payload": {"type": "object"}}, "required": ["payload"]},
+            lambda payload: seen.setdefault("payload", payload) or "ok",
+        ))
+        result = registry.call(ToolCall("1", "object_tool", {"payload": '{"a": 1}'}))
+        self.assertEqual(result.kind, ToolKind.OK)
+        self.assertEqual(seen["payload"], {"a": 1})
+
+    def test_coerces_json_array_and_scalar_arguments(self):
+        registry = ToolRegistry()
+        seen = {}
+        registry.add(ToolSpec(
+            "typed_tool", "accepts typed args",
+            {"type": "object", "properties": {
+                "items": {"type": "array"}, "flag": {"type": "boolean"}}},
+            lambda items=None, flag=False: seen.update(items=items, flag=flag) or "ok",
+        ))
+        result = registry.call(ToolCall("1", "typed_tool", {"items": "[1, 2]", "flag": "true"}))
+        self.assertEqual(result.kind, ToolKind.OK)
+        self.assertEqual(seen, {"items": [1, 2], "flag": True})
+
     def test_missing_required_argument(self):
         result = make_registry().call(ToolCall("1", "echo", {}))
         self.assertEqual(result.kind, ToolKind.ERROR)
@@ -371,10 +396,96 @@ class AgentLoopTests(unittest.TestCase):
         self.assertEqual(result.status, "verification_loop")
         self.assertEqual(len(calls), 2)
         self.assertIn("unchanged result", result.text)
-        self.assertEqual(len(client.requests), 3)
+        # Executed check + warning, then one corrective refusal, then the
+        # repeated read-only attempt ends the turn.
+        self.assertEqual(len(client.requests), 4)
         tool_msgs = [m for m in result.messages if m.get("role") == "tool"]
         self.assertIn("NOTE: this result is unchanged", tool_msgs[1]["content"])
-        self.assertIn("Stopped:", tool_msgs[2]["content"])
+        self.assertIn("Refused:", tool_msgs[2]["content"])
+        self.assertIn("Switch strategy", tool_msgs[2]["content"])
+        self.assertIn("Stopped:", tool_msgs[3]["content"])
+
+    def test_corrective_refusal_allows_switching_to_an_action(self):
+        calls = []
+
+        def observe(**_):
+            calls.append(1)
+            return "same screen, nothing changed"
+
+        registry = make_registry(desktop_inspect=ToolSpec(
+            "desktop_inspect", "observe",
+            {"type": "object", "properties": {"query": {"type": "string"}}},
+            observe, timeout=1.0,
+        ))
+        client = FakeClient([
+            LLMResponse(tool_calls=[ToolCall("c1", "desktop_inspect", {"query": "ok"})]),
+            LLMResponse(tool_calls=[ToolCall("c2", "desktop_inspect", {"query": "ok"})]),
+            LLMResponse(tool_calls=[ToolCall("c3", "desktop_inspect", {"query": "ok"})]),
+            LLMResponse(tool_calls=[ToolCall("c4", "echo", {"n": 1})]),
+            LLMResponse(tool_calls=[ToolCall("c5", "desktop_inspect", {"query": "ok"})]),
+            LLMResponse(content="Changed state and verified the result."),
+        ])
+        agent = Agent(client, registry, "system", config=AgentConfig(max_steps=10))
+        result = agent.run("inspect then act then check")
+        self.assertEqual(result.status, "ok")
+        self.assertEqual(result.text, "Changed state and verified the result.")
+        self.assertEqual(len(calls), 3)  # two before the refusal, one after the action
+        tool_msgs = [m for m in result.messages if m.get("role") == "tool"]
+        self.assertIn("Refused:", tool_msgs[2]["content"])
+        self.assertIn("n=1", tool_msgs[3]["content"])
+        self.assertIn("same screen", tool_msgs[4]["content"])
+
+    def test_read_only_api_get_uses_verification_guard(self):
+        from harness.loop import _is_verification_call
+        self.assertTrue(_is_verification_call(
+            ToolCall("g", "api_request", {"url": "https://example.test/x"})))
+        self.assertTrue(_is_verification_call(
+            ToolCall("h", "api_request", {"url": "https://example.test/x", "method": "HEAD"})))
+        self.assertFalse(_is_verification_call(
+            ToolCall("p", "api_request", {"url": "https://example.test/x", "method": "POST"})))
+
+        calls = []
+
+        def request(**kwargs):
+            calls.append(kwargs.get("method", "GET"))
+            return "HTTP 200\nbody:\n{\"status\": \"pending\"}"
+
+        registry = ToolRegistry()
+        registry.add(ToolSpec(
+            "api_request", "fixture GET",
+            {"type": "object", "properties": {"url": {"type": "string"},
+                                              "method": {"type": "string"}},
+             "required": ["url"]},
+            request, timeout=1.0,
+        ))
+        client = FakeClient([
+            LLMResponse(tool_calls=[ToolCall(f"c{i}", "api_request",
+                                             {"url": "https://example.test/job"})])
+            for i in range(4)
+        ])
+        result = Agent(client, registry, "system", config=AgentConfig(max_steps=10)).run("poll status")
+        self.assertEqual(result.status, "verification_loop")
+        self.assertEqual(len(calls), 2)
+        tool_msgs = [m for m in result.messages if m.get("role") == "tool"]
+        self.assertIn("Refused:", tool_msgs[2]["content"])
+        self.assertIn("Stopped:", tool_msgs[3]["content"])
+
+    def test_refusal_allows_final_blocker_report(self):
+        registry = make_registry(desktop_inspect=ToolSpec(
+            "desktop_inspect", "observe",
+            {"type": "object", "properties": {"query": {"type": "string"}}},
+            lambda **_: "same", timeout=1.0,
+        ))
+        client = FakeClient([
+            LLMResponse(tool_calls=[ToolCall("c1", "desktop_inspect", {"query": "ok"})]),
+            LLMResponse(tool_calls=[ToolCall("c2", "desktop_inspect", {"query": "ok"})]),
+            LLMResponse(tool_calls=[ToolCall("c3", "desktop_inspect", {"query": "ok"})]),
+            LLMResponse(content="Blocked: UI Automation exposes no matching control."),
+        ])
+        result = Agent(client, registry, "system", config=AgentConfig(max_steps=10)).run("inspect")
+        self.assertEqual(result.status, "ok")
+        self.assertIn("Blocked:", result.text)
+        self.assertEqual(result.tool_calls, 3)
 
     def test_action_resets_verification_cycle(self):
         calls = []
@@ -415,9 +526,12 @@ class AgentLoopTests(unittest.TestCase):
         result = agent.run("inspect everything")
         self.assertEqual(result.status, "verification_loop")
         self.assertIn("consecutive read-only checks", result.text)
-        # Six checks executed, then the seventh attempt was refused before running.
-        self.assertEqual(result.tool_calls, 7)
-        self.assertEqual(sum(1 for m in result.messages if m.get("role") == "tool"), 7)
+        # Four checks executed, then one corrective refusal and one terminal refusal.
+        self.assertEqual(result.tool_calls, 6)
+        self.assertEqual(sum(1 for m in result.messages if m.get("role") == "tool"), 6)
+        tool_msgs = [m for m in result.messages if m.get("role") == "tool"]
+        self.assertIn("Refused:", tool_msgs[4]["content"])
+        self.assertIn("Stopped after 4 consecutive", tool_msgs[5]["content"])
 
     def test_select_toolset_loads_category(self):
         client = FakeClient([

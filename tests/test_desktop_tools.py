@@ -253,6 +253,14 @@ class DesktopSessionTests(unittest.TestCase):
         missing = self.run_op("click_text", text="Nonexistent")
         self.assertFalse(missing["sent"])
         self.assertEqual(missing["candidates"], [])
+        self.assertIn("UI Automation exposed no matching control", missing["note"])
+        self.assertIn("switch strategy", missing["note"])
+
+    def test_inspection_with_no_matching_controls_suggests_strategy_switch(self):
+        observation = self.run_op("inspect", query="Pencil tool")
+        self.assertEqual(observation["controls"], [])
+        self.assertIn("switch strategy", observation["note"])
+        self.assertIn("do not infer unseen content", observation["note"].lower())
 
     def test_type_into_types_without_enter_and_returns_edit_value(self):
         backend = TypingDesktop()

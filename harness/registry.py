@@ -212,6 +212,13 @@ class ToolRegistry:
         if expected == "object":
             if isinstance(value, dict):
                 return value
+            if isinstance(value, str):
+                try:
+                    parsed = json.loads(value)
+                except Exception:
+                    parsed = None
+                if isinstance(parsed, dict):
+                    return parsed
             errors.append(f"'{key}' must be an object, got {type(value).__name__}")
             return value
 
@@ -317,7 +324,9 @@ class ToolRegistry:
         if head.startswith("DENIED"):
             return ToolKind.DENIED
         if head.startswith("ERROR"):
-            if head.startswith(("ERROR: terminal command timed out", "ERROR: Desktop UI Automation timed out", "ERROR: Python test timed out")):
+            if head.startswith(("ERROR: terminal command timed out", "ERROR: Desktop UI Automation timed out",
+                                "ERROR: Python test timed out", "ERROR: PowerShell script timed out",
+                                "ERROR: API request timed out")):
                 return ToolKind.TIMEOUT
             return ToolKind.ERROR
         status = re.match(r"^exit_code=(-?\d+|unknown)(?: ok=(True|False))?(?:\r?\n|$)", head)

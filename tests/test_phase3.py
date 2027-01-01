@@ -521,12 +521,12 @@ class EvaluationTests(unittest.TestCase):
 
     def test_default_offline_suite_passes_and_saves_reports(self):
         report = run_suite(default_scenarios(), save=False)
-        self.assertEqual((report.total, report.passed_count, report.failed_count), (12, 12, 0))
+        self.assertEqual((report.total, report.passed_count, report.failed_count), (13, 13, 0))
         self.assertTrue(report.passed)
         self.assertEqual(report.pass_rate, 1.0)
         self.assertEqual(report.saved_path, "")
         self.assertTrue(all(result.checks for result in report.results))
-        self.assertIn("12/12 passed", report.summary_text())
+        self.assertIn("13/13 passed", report.summary_text())
 
         saved = run_suite(default_scenarios(), state_dir=self.root, label="Smoke Suite!")
         folder = self.root / "evals"
@@ -538,9 +538,9 @@ class EvaluationTests(unittest.TestCase):
         latest = json.loads((folder / "latest.json").read_text(encoding="utf-8"))
         on_disk = json.loads(report_file.read_text(encoding="utf-8"))
         self.assertEqual(latest, on_disk)
-        self.assertEqual((latest["total"], latest["passed"], latest["failed"]), (12, 12, 0))
+        self.assertEqual((latest["total"], latest["passed"], latest["failed"]), (13, 13, 0))
         self.assertTrue(latest["ok"])
-        self.assertEqual(len(latest["results"]), 12)
+        self.assertEqual(len(latest["results"]), 13)
         first = latest["results"][0]
         for key in ("id", "passed", "checks", "trajectory", "duration_s"):
             self.assertIn(key, first)

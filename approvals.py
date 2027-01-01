@@ -74,10 +74,20 @@ def _denial(tool_name, args):
     k = _key(tool_name, args)
     path = _path_of(args)
     shell_tools = {"run_shell_command", "terminal_run", "terminal_send"}
+    script_tools = {"python_run_script", "powershell_run_script"}
     for entry in _denied:
         if (tool_name in shell_tools and entry["tool"] in shell_tools
                 and str(args.get("command", "")).strip() == str(entry["args"].get("command", "")).strip()):
             return entry["summary"]
+        if tool_name in script_tools and entry["tool"] in script_tools:
+            if (str(args.get("_approved_hash", "")) == str(entry["args"].get("_approved_hash", ""))
+                    and bool(args.get("_approved_hash"))):
+                return entry["summary"]
+        if tool_name == "api_request" and entry["tool"] == "api_request":
+            if (str(args.get("method") or "GET").strip().upper()
+                    == str(entry["args"].get("method") or "GET").strip().upper()
+                    and str(args.get("url", "")) == str(entry["args"].get("url", ""))):
+                return entry["summary"]
         if entry["key"] == k:
             return entry["summary"]
         if path and tool_name in ("delete_file", "delete_folder") and _related(path, _path_of(entry["args"])):

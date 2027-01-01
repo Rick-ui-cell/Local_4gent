@@ -43,6 +43,9 @@ def _is_verification_call(call: ToolCall) -> bool:
     if call.name == "browser_tabs":
         action = str(call.arguments.get("action") or "list").strip().lower()
         return action == "list"
+    if call.name == "api_request":
+        method = str(call.arguments.get("method") or "GET").strip().upper()
+        return method in ("GET", "HEAD")
     return call.name in VERIFICATION_TOOLS
 
 
@@ -76,12 +79,14 @@ class AgentConfig:
     failure_group_limit: int = 3
     consecutive_failure_limit: int = 5
     # Read-only verification calls allowed without an intervening action.
-    # The same call may run at most verification_repeat_limit times; after
-    # verification_streak_limit total checks (even with different tools) the
-    # turn stops instead of looping forever.
+    # The same call may run at most verification_repeat_limit times and at most
+    # verification_streak_limit checks may run in a row (even with different
+    # tools). Once a limit is reached the next read-only call is refused once
+    # with a corrective hint; a further read-only attempt ends the turn instead
+    # of looping forever.
     verification_repeat_limit: int = 2
-    verification_streak_warn: int = 4
-    verification_streak_limit: int = 6
+    verification_streak_warn: int = 3
+    verification_streak_limit: int = 4
     stream: bool = True
     max_loaded_categories: int = 6  # optional (opt-in) categories kept loaded; core tools are never dropped
     max_tool_chars: int = 12_000  # keep one huge tool result from blowing the prompt/cache
@@ -158,6 +163,7 @@ class Agent:
         self._verification_counts: dict[tuple, int] = {}
         self._verification_digests: dict[tuple, str] = {}
         self._verification_streak = 0
+        self._verification_refused = False
         self.last_prompt_tokens = 0
         self.last_cached_tokens = 0
 
@@ -339,15 +345,17 @@ class Agent:
 
                     is_verification = _is_verification_call(call)
                     verification_stop = ""
+                    verification_block = ""
                     if call.name == "select_toolset":
                         content = self._select_toolset(call)
                         result = ToolResult(self.registry._classify(content), content, tool=call.name)
                     elif is_verification:
-                        verification_stop = self._verification_stop_message(call)
-                        if verification_stop:
+                        verification_stop, verification_block = self._verification_gate(call)
+                        if verification_block:
                             # Keep the tool-call/result pair valid in history even
-                            # though the repeated check was not executed.
-                            result = ToolResult(ToolKind.OK, verification_stop, tool=call.name)
+                            # though the read-only call was not executed. A first
+                            # block is corrective; a repeated attempt is terminal.
+                            result = ToolResult(ToolKind.ERROR, verification_block, tool=call.name)
                         else:
                             result = self._run_with_duplicate_guard(call)
                     else:
@@ -362,7 +370,7 @@ class Agent:
                             tool=result.tool, duration_s=result.duration_s,
                             truncated=True, image=result.image,
                         )
-                    if is_verification and not verification_stop and result.kind == ToolKind.OK:
+                    if is_verification and not verification_block and result.kind == ToolKind.OK:
                         warning = self._note_verification(call, result)
                         if warning:
                             result = ToolResult(
@@ -375,7 +383,10 @@ class Agent:
                         self.history.clear_images()
                         if not getattr(self.client, "vision_enabled", False):
                             image = None
-                            result.content += "\nVision transport is disabled for this model endpoint. No image was sent. Do not inspect the file path as if it were visual content."
+                            result.content += ("\nVision transport is disabled for this model endpoint. No image was sent. "
+                                               "Do not inspect the file path as if it were visual content; do not retry "
+                                               "screenshot-only tools. Use text observations, keyboard shortcuts, an API/CLI, "
+                                               "or a scripted fallback instead.")
                     self.history.append_tool(call, result.content, image=image)
                     self._checkpoint_history()
                     self._emit(
@@ -603,6 +614,7 @@ class Agent:
         self._verification_counts.clear()
         self._verification_digests.clear()
         self._verification_streak = 0
+        self._verification_refused = False
 
     @staticmethod
     def _verification_key(call: ToolCall) -> tuple:
@@ -612,26 +624,62 @@ class Agent:
             args = str(call.arguments)
         return (call.name, args)
 
-    def _verification_stop_message(self, call: ToolCall) -> str:
+    @staticmethod
+    def _switch_surface_hint(tool_name: str) -> str:
+        return (
+            "Switch strategy instead of observing again: use a state-changing tool such as "
+            "desktop_click/desktop_click_text/desktop_type_into/desktop_press_key or "
+            "write_file/terminal_run; if UI Automation exposes no useful controls, try "
+            "keyboard shortcuts, desktop_look + desktop_click_point, an official CLI/API/MCP "
+            "connector, or a scripted fallback (python_run_script/powershell_run_script). "
+            f"Do not call {tool_name} again."
+        )
+
+    def _verification_gate(self, call: ToolCall) -> tuple[str, str]:
+        """Return (terminal_stop, refusal_message) for a read-only call.
+
+        The first call over a limit is refused with a corrective message but the
+        turn continues, giving the model one chance to act or report a blocker.
+        If it tries another read-only call, the turn stops with verification_loop.
+        """
         key = self._verification_key(call)
-        if self._verification_counts.get(key, 0) >= self.config.verification_repeat_limit:
-            self._emit("verification_loop", tool=call.name, reason="repeated_unchanged",
+        repeated = self._verification_counts.get(key, 0) >= self.config.verification_repeat_limit
+        streak_limit = self._verification_streak >= self.config.verification_streak_limit
+        if not repeated and not streak_limit:
+            return "", ""
+        reason = "repeated_unchanged" if repeated else "streak_limit"
+        if repeated:
+            detail = (f"'{call.name}' already returned the same unchanged result "
+                      f"{self.config.verification_repeat_limit} times without any intervening action")
+        else:
+            detail = (f"{self._verification_streak} consecutive read-only checks ran with no "
+                      "action in between")
+        if not self._verification_refused:
+            self._verification_refused = True
+            self._emit("verification_blocked", tool=call.name, reason=reason,
                        streak=self._verification_streak)
-            return (
+            message = (
+                f"Refused: {detail}. More read-only checks cannot change the state. "
+                + self._switch_surface_hint(call.name)
+                + " Or give the user a final blocker report. One more read-only call will end the turn."
+            )
+            return "", message
+        self._emit("verification_loop", tool=call.name, reason=reason,
+                   streak=self._verification_streak)
+        if repeated:
+            message = (
                 f"Stopped: '{call.name}' already returned the same unchanged result "
                 f"{self.config.verification_repeat_limit} times without any intervening action. "
                 "Further read-only checks cannot change the state. What was last observed and "
                 "what blocker (if any) prevented progress should be reported to the user."
             )
-        if self._verification_streak >= self.config.verification_streak_limit:
-            self._emit("verification_loop", tool=call.name, reason="streak_limit",
-                       streak=self._verification_streak)
-            return (
+        else:
+            message = (
                 f"Stopped after {self._verification_streak} consecutive read-only checks with no "
                 "action in between. More observation will not change the state. Report what was "
                 "verified and any blocker, or use a non-read-only tool next time."
             )
-        return ""
+        return message, message
 
     def _note_verification(self, call: ToolCall, result: ToolResult) -> str:
         """Record one executed read-only check; return a warning to append."""
@@ -643,17 +691,24 @@ class Agent:
             self._verification_digests[key] = digest
             self._verification_counts[key] = 1
         self._verification_streak += 1
+        limit = self.config.verification_streak_limit
         warnings = []
         if self._verification_counts[key] >= self.config.verification_repeat_limit:
             warnings.append(
-                "NOTE: this result is unchanged from the previous check. Further read-only "
-                "checks will not change anything. Take a concrete action with a different tool, "
-                "or stop now and report the verified state or blocker."
+                "NOTE: this result is unchanged from the previous check. The next read-only "
+                "call will be refused. Take a concrete action with a different tool, or stop now "
+                "and report the verified state or blocker."
             )
         if self._verification_streak >= self.config.verification_streak_warn:
+            remaining = limit - self._verification_streak
+            if remaining > 0:
+                follow = (f"{remaining} more read-only call(s) are allowed before a forced strategy switch; "
+                          "act now if you already have enough evidence.")
+            else:
+                follow = "The next read-only call will be refused; act now or report the blocker."
             warnings.append(
                 f"NOTE: {self._verification_streak} read-only checks in a row without any action. "
-                "Stop verifying once one proof is confirmed; report the blocker instead of retrying."
+                + follow
             )
         return "\n\n".join(warnings)
 

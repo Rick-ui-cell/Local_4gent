@@ -11,6 +11,7 @@ import system_tools
 import file_tools
 import desktop_tools
 import alarm_tools
+import api_tools
 from harness.terminal import TerminalSession
 from harness.vision import screenshot_result
 from harness.memory_tools import memory as memory_tool, session_search, MEMORY_TOOL_SCHEMAS
@@ -147,27 +148,107 @@ def _split_arguments(arguments):
         parts = [text]
     return [p[1:-1] if len(p) >= 2 and p[0] == p[-1] and p[0] in "\"'" else p for p in parts]
 
-def open_application(path_or_name, arguments=""):
+def _visible_windows():
+    """Return [(hwnd, title, pid)] for visible titled top-level windows (Windows)."""
+    if os.name != "nt":
+        return []
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        found = []
+        callback_type = ctypes.WINFUNCTYPE(ctypes.c_bool, wintypes.HWND, wintypes.LPARAM)
+
+        def collect(hwnd, _lparam):
+            try:
+                if not user32.IsWindowVisible(hwnd):
+                    return True
+                length = int(user32.GetWindowTextLengthW(hwnd))
+                if length <= 0:
+                    return True
+                buffer = ctypes.create_unicode_buffer(length + 1)
+                user32.GetWindowTextW(hwnd, buffer, length + 1)
+                title = buffer.value.strip()
+                if not title:
+                    return True
+                pid = wintypes.DWORD()
+                user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+                found.append((int(hwnd), title, int(pid.value)))
+            except Exception:
+                pass
+            return True
+
+        callback = callback_type(collect)
+        user32.EnumWindows(callback, 0)
+        return found
+    except Exception:
+        return []
+
+
+def _wait_for_new_window(before_handles, pid, wait_seconds):
+    """Wait for a new visible window, preferring the launched process id."""
+    deadline = time.monotonic() + max(0.2, min(float(wait_seconds), 30.0))
+    before = set(before_handles or ())
+    while True:
+        current = [row for row in _visible_windows() if row[0] not in before]
+        if pid is not None:
+            owned = [row for row in current if row[2] == int(pid)]
+            if owned:
+                return owned[0]
+        elif current:
+            return current[0]
+        if time.monotonic() >= deadline:
+            return None
+        time.sleep(0.15)
+
+
+def open_application(path_or_name, arguments="", working_directory="", wait_seconds=0):
     try:
         args = _split_arguments(arguments)
-        if args:
+        try:
+            wait = max(0, min(30, int(wait_seconds or 0)))
+        except (TypeError, ValueError):
+            return "ERROR: wait_seconds must be an integer between 0 and 30."
+        cwd = ""
+        if str(working_directory or "").strip():
+            cwd = os.path.abspath(_resolve(str(working_directory).strip()))
+            if not os.path.isdir(cwd):
+                return f"ERROR launching '{path_or_name}': working directory does not exist: {cwd}"
+        before = {row[0] for row in _visible_windows()} if wait > 0 else set()
+        pid = None
+        if args or cwd:
             exe = _resolve_app_executable(path_or_name)
             if not exe:
                 return (f"ERROR launching '{path_or_name}' with arguments: executable not found. "
                         "Use the full path to the .exe.")
-            subprocess.Popen([exe, *args])
-            return f"Launched: {path_or_name} {' '.join(args)}"
-        if os.name == "nt":
+            launch_options = {"cwd": cwd} if cwd else {}
+            proc = subprocess.Popen([exe, *args], **launch_options)
+            pid = proc.pid
+            launched_text = f"Launched: {path_or_name} {' '.join(args)}".rstrip()
+        elif os.name == "nt":
             try:
                 os.startfile(path_or_name)
             except OSError:
                 launched = _launch_uwp_alias(path_or_name)
                 if launched is None:
                     raise
-                return launched
-        elif os.uname().sysname == "Darwin": subprocess.Popen(["open", "-a", path_or_name])
-        else: subprocess.Popen([path_or_name])
-        return f"Launched: {path_or_name}"
+                launched_text = launched
+            else:
+                launched_text = f"Launched: {path_or_name}"
+        elif os.uname().sysname == "Darwin":
+            subprocess.Popen(["open", "-a", path_or_name])
+            launched_text = f"Launched: {path_or_name}"
+        else:
+            subprocess.Popen([path_or_name])
+            launched_text = f"Launched: {path_or_name}"
+        if wait > 0:
+            window = _wait_for_new_window(before, pid, wait)
+            if window:
+                hwnd, title, window_pid = window
+                launched_text += f"\nWindow ready: hwnd={hwnd} title={title!r} pid={window_pid}"
+            else:
+                launched_text += f"\nNo new visible window appeared within {wait}s."
+        return launched_text
     except Exception as e: return f"ERROR launching '{path_or_name}': {e}"
 
 def run_shell_command(command):
@@ -2819,11 +2900,91 @@ def python_run_script(path, stdin="", timeout=15, mode="run", _approved_hash=Non
     except Exception as e:
         return f"ERROR testing Python script: {e}"
 
+def powershell_run_script(path, timeout=30, mode="run", _approved_hash=None):
+    """Parse or execute an existing .ps1 file directly (no shell quoting)."""
+    try:
+        if mode not in ("run", "syntax"):
+            return "ERROR: mode must be run or syntax."
+        script = os.path.abspath(_resolve(path))
+        if not os.path.isfile(script) or not script.lower().endswith(".ps1"):
+            return "ERROR: Provide the exact existing .ps1 file path."
+        if os.path.getsize(script) > 2 * 1024 * 1024:
+            return "ERROR: PowerShell script exceeds the 2 MiB file limit."
+        try:
+            timeout = max(1, min(120, int(timeout)))
+        except (TypeError, ValueError):
+            return "ERROR: timeout must be an integer between 1 and 120 seconds."
+        with open(script, "rb") as handle:
+            source = handle.read()
+        import hashlib
+        source_hash = hashlib.sha256(source).hexdigest()
+        if _approved_hash is not None and source_hash != _approved_hash:
+            return "ERROR: PowerShell file changed since the approval request; inspect it and request fresh approval."
+        shell = shutil.which("powershell") if os.name == "nt" else None
+        shell = shell or shutil.which("pwsh")
+        if not shell:
+            return "ERROR: PowerShell is not installed (looked for powershell and pwsh)."
+        prefix = ("[Console]::OutputEncoding=[System.Text.Encoding]::UTF8; "
+                  "$OutputEncoding=[System.Text.Encoding]::UTF8; "
+                  "$ProgressPreference='SilentlyContinue'; ")
+        if mode == "syntax":
+            command = prefix + (
+                "$p=$env:L4G_PS_SCRIPT; $t=$null; $e=$null; "
+                "[System.Management.Automation.Language.Parser]::ParseFile($p,[ref]$t,[ref]$e) | Out-Null; "
+                "if ($e -and $e.Count -gt 0) { $e | ForEach-Object { Write-Output "
+                "(\"line {0}: {1}\" -f $_.Extent.StartLineNumber, $_.Message) }; exit 1 }; "
+                "Write-Output 'Syntax check passed. No code was executed.'"
+            )
+        else:
+            source_text = source.decode("utf-8", errors="replace")
+            risky = re.search(
+                r"\b(remove-item|clear-content|clear-item|stop-process|stop-service|taskkill|"
+                r"shutdown|restart-computer|stop-computer|set-executionpolicy|disable-[a-z]+|"
+                r"remove-[a-z]+|format-volume|clear-disk|initialize-disk|reg\s+delete)\b",
+                source_text, re.I,
+            )
+            blocked = approvals.check_shell(
+                f"powershell script {script}", "powershell_run_script",
+                {"path": path, "timeout": timeout, "mode": mode, "_approved_hash": source_hash},
+                force=bool(risky or approvals.DESTRUCTIVE_SHELL_RE.search(source_text)),
+            )
+            if blocked:
+                return blocked
+            command = prefix + (
+                "try { & $env:L4G_PS_SCRIPT; $__l4g_ok=$?; $__l4g_code=$LASTEXITCODE; "
+                "if (-not $__l4g_ok) { if ($null -ne $__l4g_code -and $__l4g_code -ne 0) "
+                "{ exit [int]$__l4g_code }; exit 1 }; exit 0 } "
+                "catch { [Console]::Error.WriteLine($_.ToString()); exit 1 }"
+            )
+        result = subprocess.run(
+            [shell, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", command],
+            cwd=os.path.dirname(script), stdin=subprocess.DEVNULL,
+            encoding="utf-8", errors="replace",
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=timeout,
+            env={**os.environ, "L4G_PS_SCRIPT": script},
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        stdout, stderr = result.stdout or "", result.stderr or ""
+        if mode == "syntax":
+            if result.returncode != 0:
+                detail = (stdout.strip() or stderr.strip() or "unknown parser error")[:900]
+                return f"ERROR: PowerShell syntax error:\n{detail}"
+            return f"Syntax check passed: {script}. No code was executed."
+        message = (f"exit_code={result.returncode} ok={result.returncode == 0}\n"
+                   f"stdout:\n{stdout[:2200]}\nstderr:\n{stderr[:900]}")
+        if len(stdout) > 2200 or len(stderr) > 900:
+            message += "\n[output truncated]"
+        return message
+    except subprocess.TimeoutExpired:
+        return "ERROR: PowerShell script timed out; the direct child was stopped."
+    except Exception as e:
+        return f"ERROR running PowerShell script: {e}"
+
 # ── Schemas + Registry ────────────────────────────────────────────────────────
 
 TOOL_SCHEMAS = [
     {"type":"function","function":{"name":"get_browser_history","description":"Fetch recent URLs and page titles from Google Chrome history.","parameters":{"type":"object","properties":{"limit":{"type":"integer","description":"Number of items to retrieve (default: 10)"}}}}},
-    {"type":"function","function":{"name":"open_application","description":"Launch an app by name or path. Optional arguments are passed to the executable: to open a page or search in a specific browser (e.g. Brave, Edge), pass the URL as arguments, e.g. arguments='https://search.brave.com/search?q=spotify'. For the automation browser use browser_open instead.","parameters":{"type":"object","properties":{"path_or_name":{"type":"string"},"arguments":{"type":"string","description":"Optional command-line arguments (for example a URL to open)"}},"required":["path_or_name"]}}},
+    {"type":"function","function":{"name":"open_application","description":"Launch an app by name or path. Optional arguments are passed to the executable: to open a page or search in a specific browser (e.g. Brave, Edge), pass the URL as arguments, e.g. arguments='https://search.brave.com/search?q=spotify'. Use working_directory when an app needs its own folder as the current directory (for example OBS). Optionally pass wait_seconds (1-30) to wait for a new visible window and return its hwnd/title instead of guessing whether it loaded. For the automation browser use browser_open instead.","parameters":{"type":"object","properties":{"path_or_name":{"type":"string"},"arguments":{"type":"string","description":"Optional command-line arguments (for example a URL to open)"},"working_directory":{"type":"string","description":"Optional working directory for the launched executable"},"wait_seconds":{"type":"integer","description":"Optional 0-30; wait for a new visible window and report hwnd/title. Default 0 (no wait)."}},"required":["path_or_name"]}}},
     {"type":"function","function":{"name":"run_shell_command","description":"Run a shell command. Risky.","parameters":{"type":"object","properties":{"command":{"type":"string"}},"required":["command"]}}},
     {"type":"function","function":{"name":"list_files","description":"List files/folders in a directory.","parameters":{"type":"object","properties":{"directory":{"type":"string"}},"required":["directory"]}}},
     {"type":"function","function":{"name":"find_item","description":"Search for file/folder by name inside a location (Desktop/Documents/Downloads/Pictures/Music/Videos or a path). Use instead of listing directories manually.","parameters":{"type":"object","properties":{"name":{"type":"string"},"location":{"type":"string"}},"required":["name"]}}},
@@ -2874,9 +3035,11 @@ TOOL_SCHEMAS = [
     {"type":"function","function":{"name":"terminal_read","description":"Collect output after terminal_send. Returns when the stream is quiet, or says no output. Use terminal_run for ordinary commands.","parameters":{"type":"object","properties":{"wait_seconds":{"type":"integer"}}}}},
     {"type":"function","function":{"name":"terminal_close","description":"Terminate the persistent terminal session and its child processes.","parameters":{"type":"object","properties":{}}}},
     {"type":"function","function":{"name":"python_run_script","description":"Compile or run an existing .py file directly without PowerShell/Bash. Supply stdin as newline-separated answers for interactive programs, e.g. '42\\n50\\n75\\n'. mode=syntax checks compilation without execution; mode=run executes with finite stdin and timeout. Prefer for Python tests.","parameters":{"type":"object","properties":{"path":{"type":"string"},"stdin":{"type":"string"},"timeout":{"type":"integer"},"mode":{"type":"string","enum":["run","syntax"]}},"required":["path"]}}},
+    {"type":"function","function":{"name":"powershell_run_script","description":"Parse or run an existing .ps1 file directly on Windows PowerShell without shell quoting. Prefer this for multi-line Windows automation scripts (e.g. Win32/UI work) over quoting a long one-liner. mode=syntax validates the parser without executing; mode=run executes with cwd set to the script folder and a bounded timeout. Destructive scripts require user approval.","parameters":{"type":"object","properties":{"path":{"type":"string"},"timeout":{"type":"integer","description":"Seconds before stopping the child (default 30, max 120)."},"mode":{"type":"string","enum":["run","syntax"]}},"required":["path"]}}},
 ]
 TOOL_SCHEMAS += (office_tools.TOOL_SCHEMAS + system_tools.TOOL_SCHEMAS + file_tools.TOOL_SCHEMAS
-                 + desktop_tools.TOOL_SCHEMAS + alarm_tools.TOOL_SCHEMAS + MEMORY_TOOL_SCHEMAS)
+                 + desktop_tools.TOOL_SCHEMAS + alarm_tools.TOOL_SCHEMAS + MEMORY_TOOL_SCHEMAS
+                 + api_tools.TOOL_SCHEMAS)
 
 FUNCTIONS = {
     "get_browser_history": get_browser_history,
@@ -2906,6 +3069,8 @@ FUNCTIONS = {
     "terminal_send": terminal_send, "terminal_read": terminal_read,
     "terminal_close": terminal_close,
     "python_run_script": python_run_script,
+    "powershell_run_script": powershell_run_script,
+    "api_request": api_tools.api_request,
     "memory": memory_tool,
     "session_search": session_search,
 }
@@ -2937,6 +3102,7 @@ TOOL_CATEGORIES = {
     "system": [
         "open_application", "take_screenshot", "wait", "set_alarm",
         "terminal_start", "terminal_run", "terminal_send", "terminal_read", "terminal_close",
+        "api_request",
     ],
     "desktop": [
         "desktop_list_windows", "desktop_inspect", "desktop_focus_window", "desktop_click",
@@ -2947,7 +3113,8 @@ TOOL_CATEGORIES = {
     # Optional specialists (loaded on demand)
     "files_extra": [
         *file_tools.FUNCTIONS, "list_files", "find_item", "delete_file", "delete_folder",
-        "create_directory", "download_file", "python_run_script", "list_pending_approvals",
+        "create_directory", "download_file", "python_run_script", "powershell_run_script",
+        "list_pending_approvals",
     ],
     "desktop_extra": [
         "desktop_drag", "desktop_click_point", "desktop_clipboard", "desktop_move_resize",
@@ -2968,12 +3135,12 @@ OPTIONAL_CATEGORIES = ("files_extra", "desktop_extra", "system_extra", "office",
 
 CATEGORY_DESCRIPTIONS = {
     "browser": "automation browser tabs/navigation, page inspection, clicking/typing, downloads, clipboard, uploads, search/history",
-    "diagnostics": "PC specs, CPU, physical RAM, GPU VRAM and temperature, disk free space, network info and process resource usage",
+    "diagnostics": "PC specs, CPU, physical RAM, GPU VRAM and temperature, monitor layout/DPI, disk free space, network info and process resource usage",
     "files": "read or overwrite a text file",
-    "system": "launch an app, native Windows alarms, screenshots, waiting and persistent terminal sessions",
+    "system": "launch an app (optional working directory/window wait), native Windows alarms, screenshots, waiting, persistent terminal sessions and approved REST API requests",
     "desktop": "Windows UI Automation core: inspect/focus windows, click/type by control or label composite, scroll, look and verify controls",
     "memory": "bounded long-term memory notes and user profile, plus keyword search of past saved conversations",
-    "files_extra": "file metadata, directory listing, find/list/search, create/delete files and folders, download_file, run Python scripts with finite stdin, pending approvals",
+    "files_extra": "file metadata, directory listing, find/list/search, create/delete files and folders, download_file, run Python or PowerShell script files with bounded timeout, pending approvals",
     "desktop_extra": "drag, click an observed look point, clipboard and move/resize desktop windows",
     "system_extra": "one-shot shell commands, process list/kill, close apps, physical mouse/keyboard, wallpaper and volume",
     "office": "Word, Excel, PowerPoint, Outlook",

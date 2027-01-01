@@ -10,7 +10,8 @@ from .policy import (
     classify_key, normalize_key, parse_title_patterns,
 )
 
-DIAGNOSTICS = {"get_memory_info", "get_system_info", "get_gpu_info", "get_disk_info", "get_network_info", "get_process_usage"}
+DIAGNOSTICS = {"get_memory_info", "get_system_info", "get_gpu_info", "get_disk_info",
+               "get_network_info", "get_process_usage", "get_display_info"}
 READ = {"read_file", "list_files", "get_file_info", "search_file_text"}
 WRITE = {"write_file"}
 BROWSER = {"browser_open", "get_page_text"}
@@ -123,7 +124,7 @@ def restricted_registry(base, profile, scope):
     if profile == "workspace":
         allowed |= WRITE
     if profile == "browser":
-        allowed |= BROWSER
+        allowed |= BROWSER | {"api_request"}
     apps = tuple(scope.get("apps", []))
     desktop_policy = None
     if profile == "desktop":
@@ -152,6 +153,17 @@ def restricted_registry(base, profile, scope):
                     return "Disk path must be a local absolute path."
             if name == "browser_open" and origin(args["url"]) not in scope["origins"]:
                 return "Website is outside the permitted origins."
+            if name == "api_request":
+                method = str(args.get("method") or "GET").strip().upper()
+                if method not in ("GET", "HEAD"):
+                    return "Only GET/HEAD API requests are permitted in this unattended profile."
+                if origin(args.get("url", "")) not in scope["origins"]:
+                    return "API URL is outside the permitted origins."
+                headers = args.get("headers")
+                if isinstance(headers, dict) and any(
+                        "${ENV:" in str(value) for value in headers.values()):
+                    return ("Environment credential expansion is not permitted in this "
+                            "unattended profile.")
         except (ValueError, OSError, KeyError) as exc:
             return str(exc)
 

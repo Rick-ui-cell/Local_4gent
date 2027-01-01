@@ -63,6 +63,49 @@ class DiagnosticTests(unittest.TestCase):
         self.assertGreater(result["total_gib"], 0)
         self.assertGreaterEqual(result["free_gib"], 0)
 
+    def test_display_summary_unions_monitors_and_reports_scale(self):
+        rows = [
+            {"device": r"\\.\DISPLAY2", "primary": False,
+             "left": -1080, "top": 0, "right": 0, "bottom": 1920,
+             "work_left": -1080, "work_top": 0, "work_right": 0, "work_bottom": 1872,
+             "mode_width": 1080, "mode_height": 1920, "rotation_degrees": 90,
+             "refresh_hz": 144, "dpi": 120},
+            {"device": r"\\.\DISPLAY1", "primary": True,
+             "left": 0, "top": 0, "right": 2560, "bottom": 1440,
+             "work_left": 0, "work_top": 0, "work_right": 2560, "work_bottom": 1392,
+             "mode_width": 2560, "mode_height": 1440, "rotation_degrees": 0,
+             "refresh_hz": 180, "dpi": 96},
+        ]
+        info = system_tools._summarize_monitors(rows)
+        self.assertEqual(info["monitor_count"], 2)
+        self.assertEqual(info["virtual_desktop"],
+                         {"left": -1080, "top": 0, "right": 2560, "bottom": 1920,
+                          "width": 3640, "height": 1920})
+        primary = info["monitors"][0]
+        self.assertEqual(primary["device"], r"\\.\DISPLAY1")
+        self.assertTrue(primary["primary"])
+        self.assertEqual(primary["bounds"]["width"], 2560)
+        self.assertEqual(primary["work_area"]["height"], 1392)
+        self.assertEqual(primary["mode"]["refresh_hz"], 180)
+        self.assertEqual(primary["scale_percent"], 100)
+        portrait = info["monitors"][1]
+        self.assertEqual(portrait["mode"]["orientation"], "portrait")
+        self.assertEqual(portrait["mode"]["rotation_degrees"], 90)
+        self.assertEqual(portrait["scale_percent"], 125)
+
+    def test_display_info_live_shape_on_windows(self):
+        import os
+        if os.name != "nt":
+            self.skipTest("Windows monitor enumeration only")
+        info = system_tools.get_display_info()
+        self.assertNotIn("error", info)
+        self.assertGreaterEqual(info["monitor_count"], 1)
+        self.assertIn("virtual_desktop", info)
+        for monitor in info["monitors"]:
+            self.assertIn("bounds", monitor)
+            self.assertIn("primary", monitor)
+            self.assertGreater(monitor["bounds"]["width"], 0)
+
     def test_file_tools_pagination_and_line_search(self):
         path = Path(__file__).resolve()
         listing = file_tools.list_directory_details(str(path.parent), limit=1)
@@ -83,6 +126,8 @@ class RuntimeTests(unittest.TestCase):
             self.assertEqual(ToolRegistry._classify(text), ToolKind.ERROR)
         self.assertEqual(ToolRegistry._classify("exit_code=0 ok=True\nhello"), ToolKind.OK)
         self.assertEqual(ToolRegistry._classify("ERROR: terminal command timed out after 1s"), ToolKind.TIMEOUT)
+        self.assertEqual(ToolRegistry._classify("ERROR: PowerShell script timed out; stopped"), ToolKind.TIMEOUT)
+        self.assertEqual(ToolRegistry._classify("ERROR: API request timed out after 2s"), ToolKind.TIMEOUT)
 
     def test_changed_shell_commands_share_recovery_limit(self):
         calls = Mock(return_value="exit_code=1 ok=False\nfail")

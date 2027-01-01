@@ -72,10 +72,49 @@ class OpenApplicationTests(unittest.TestCase):
         finally:
             os.remove(path)
 
-    def test_schema_documents_arguments(self):
+    def test_working_directory_is_validated_and_passed_to_popen(self):
+        fake = r"C:\Fake\obs64.exe"
+        with tempfile.TemporaryDirectory() as folder, \
+                patch.object(tools, "_resolve_app_executable", return_value=fake), \
+                patch.object(tools.subprocess, "Popen") as popen:
+            popen.return_value.pid = 321
+            out = tools.open_application("OBS", "--disable-updates", working_directory=folder)
+        popen.assert_called_once_with([fake, "--disable-updates"], cwd=os.path.abspath(folder))
+        self.assertEqual(out, "Launched: OBS --disable-updates")
+
+    def test_missing_working_directory_is_clear_error(self):
+        missing = os.path.join(tempfile.gettempdir(), "local4gent-missing-workdir-xyz")
+        with patch.object(tools.subprocess, "Popen") as popen:
+            out = tools.open_application("obs64.exe", "--version", working_directory=missing)
+        self.assertTrue(out.startswith("ERROR"))
+        self.assertIn("working directory does not exist", out)
+        popen.assert_not_called()
+
+    def test_wait_seconds_reports_new_window_by_pid(self):
+        fake = r"C:\Fake\paint.exe"
+        with patch.object(tools, "_resolve_app_executable", return_value=fake), \
+                patch.object(tools, "_visible_windows", return_value=[(1, "Old", 9)]), \
+                patch.object(tools, "_wait_for_new_window", return_value=(777, "Paint", 4242)) as wait, \
+                patch.object(tools.subprocess, "Popen") as popen:
+            popen.return_value.pid = 4242
+            out = tools.open_application("Paint", "--new", wait_seconds=5)
+        wait.assert_called_once_with({1}, 4242, 5)
+        self.assertIn("Window ready: hwnd=777 title='Paint' pid=4242", out)
+
+    def test_wait_seconds_reports_timeout_without_new_window(self):
+        with patch.object(tools, "_visible_windows", return_value=[]), \
+                patch.object(tools, "_wait_for_new_window", return_value=None) as wait, \
+                patch.object(tools.os, "startfile", create=True) as startfile:
+            out = tools.open_application("Paint", wait_seconds=2)
+        startfile.assert_called_once_with("Paint")
+        wait.assert_called_once_with(set(), None, 2)
+        self.assertIn("No new visible window appeared within 2s.", out)
+
+    def test_schema_documents_arguments_and_window_helpers(self):
         schema = next(s for s in tools.TOOL_SCHEMAS if s["function"]["name"] == "open_application")
         props = schema["function"]["parameters"]["properties"]
-        self.assertIn("arguments", props)
+        for name in ("arguments", "working_directory", "wait_seconds"):
+            self.assertIn(name, props)
 
     def test_desktop_block_message_points_to_url_launch(self):
         window = SimpleNamespace(process="brave.exe", class_name="")
