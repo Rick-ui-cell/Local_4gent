@@ -103,13 +103,18 @@ def _notify_update():
             pass
 
 
+def _errlog_path(name):
+    log_dir = os.path.join(_DIR, "state")
+    safe = re.sub(r"[^A-Za-z0-9_.-]", "_", str(name))[:60] or "server"
+    return os.path.join(log_dir, f"mcp-{safe}.log")
+
+
 def _open_errlog(name):
     """Server stderr must never hit the terminal while the prompt is live."""
     try:
-        log_dir = os.path.join(_DIR, "state")
-        os.makedirs(log_dir, exist_ok=True)
-        safe = re.sub(r"[^A-Za-z0-9_.-]", "_", str(name))[:60] or "server"
-        return open(os.path.join(log_dir, f"mcp-{safe}.log"), "a", encoding="utf-8", errors="replace")
+        path = _errlog_path(name)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        return open(path, "a", encoding="utf-8", errors="replace")
     except Exception:
         try:
             return open(os.devnull, "w", encoding="utf-8")
@@ -140,7 +145,14 @@ async def _serve(name, params, ready):
         ready.set()
         raise
     except BaseException as e:  # noqa: BLE001 — startup failures must not crash the loop
-        _errors[name] = f"{type(e).__name__}: {e}"
+        detail = f"{type(e).__name__}: {e}"
+        try:
+            log_path = _errlog_path(name)
+            if os.path.isfile(log_path):
+                detail += f" (details in {log_path})"
+        except OSError:
+            pass
+        _errors[name] = detail
         ready.set()
         # Swallow (do not re-raise) — the exception is reported via _errors.
     finally:

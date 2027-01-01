@@ -331,6 +331,16 @@ class LazyMcpTests(unittest.TestCase):
         self.assertTrue(any(name in notice and "boom" in notice for notice in notices))
         self.assertEqual(tools.pop_mcp_notices(), [])
 
+    def test_fetch_mcp_server_package_is_in_requirements(self):
+        import setup_wizard as sw
+        names = sw._requirement_names(ROOT / "requirements.txt")
+        self.assertIn("mcp-server-fetch", names)
+        config = json.loads((ROOT / "mcp_config.json").read_text(encoding="utf-8"))
+        fetch = config["mcpServers"]["fetch"]
+        self.assertIn("mcp_server_fetch", fetch["args"])
+        import mcp_client
+        self.assertEqual(Path(mcp_client._errlog_path("fetch")).name, "mcp-fetch.log")
+
 
 class LoopCacheAndContextTests(unittest.TestCase):
     def test_builtin_toolsets_are_exposed_from_the_first_request_without_router(self):

@@ -18,5 +18,6 @@ pywinauto
 pywin32
 pyautogui
 
-# MCP bridge for servers configured in mcp_config.json
+# MCP bridge and built-in fetch server configured in mcp_config.json
 mcp
+mcp-server-fetch
