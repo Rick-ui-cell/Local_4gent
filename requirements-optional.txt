@@ -1,0 +1,4 @@
+# Optional OCR helpers for desktop_verify expect_text checks.
+# pytesseract also requires the Tesseract OCR binary on PATH.
+pytesseract
+winocr

@@ -1,0 +1,9 @@
+{
+  "name": "notepad-note",
+  "description": "Type a note into a new blank Notepad document, verify it, and leave it unsaved.",
+  "profile": "desktop",
+  "apps": ["notepad.exe"],
+  "window_titles": ["*Notepad*"],
+  "limits": {"max_steps": 12, "max_actions": 15, "max_seconds": 120, "max_failures": 2},
+  "prompt": "Open Notepad if needed with open_application (notepad.exe). Make sure you are editing a new blank Untitled document; if an existing document is open, press ctrl+n to create a new tab instead of modifying existing content. Type exactly the following note: {note}\nThen verify the note is visible with desktop_inspect(include_text=true) or desktop_verify. Do not save the file. Report what you typed, whether verification succeeded, and any limitation."
+}

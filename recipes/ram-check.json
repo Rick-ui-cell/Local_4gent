@@ -1,0 +1,7 @@
+{
+  "name": "ram-check",
+  "description": "Report currently available and total physical RAM using diagnostic tools.",
+  "profile": "read",
+  "limits": {"max_steps": 6, "max_seconds": 60, "max_failures": 2},
+  "prompt": "Use the diagnostic tools to check the currently available physical RAM. Reply with the available and total RAM in GiB in one short sentence. Do not invent values."
+}

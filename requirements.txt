@@ -1,0 +1,22 @@
+# Local_4gent runtime dependencies (Windows-first).
+# Install in a virtual environment: python -m pip install -r requirements.txt
+
+# Terminal UI and input
+rich
+prompt_toolkit
+
+# Diagnostics and screenshots/image handling
+psutil
+Pillow
+
+# Browser automation: Patchright is the default backend; Playwright is the fallback
+patchright
+playwright
+
+# Windows desktop automation and Office integration
+pywinauto
+pywin32
+pyautogui
+
+# MCP bridge for servers configured in mcp_config.json
+mcp

@@ -1,0 +1,62 @@
+{
+  "_readme": [
+    "MCP servers your agent can connect to (Model Context Protocol).",
+    "Entry format: 'command' = program to run, 'args' = its arguments, optional 'env'.",
+    "Placeholders: ${DIR} = this project folder, ${PYTHON} = the agent's Python.",
+    "Set \"disabled\": false on an entry to enable it (one-time setup first, see notes).",
+    "After editing this file, call reload_mcp_servers in the agent (or restart it).",
+    "",
+    "WORKING NOW (no setup needed): demo, filesystem, memory, fetch.",
+    "",
+    "NEEDS ONE-TIME SETUP (currently disabled):",
+    "- gmail / calendar (GongRzhe autoauth servers): first enable gives a browser OAuth",
+    "  flow and saves tokens automatically afterwards. Requires no env vars by default.",
+    "- slack: create a Slack App with a bot token, then put it in SLACK_BOT_TOKEN below",
+    "  (find SLACK_TEAM_ID at your workspace URL settings or on your account page)."
+  ],
+  "mcpServers": {
+    "demo": {
+      "command": "${PYTHON}",
+      "args": ["${DIR}\\mcp_demo_server.py"]
+    },
+    "filesystem": {
+      "command": "cmd",
+      "args": ["/c", "npx", "-y", "@modelcontextprotocol/server-filesystem", "${DIR}"]
+    },
+    "memory": {
+      "command": "cmd",
+      "args": ["/c", "npx", "-y", "@modelcontextprotocol/server-memory"],
+      "env": {
+        "MEMORY_FILE_PATH": "${DIR}\\memory_store.json"
+      },
+      "_notes": ["Knowledge-graph long-term memory persisted to memory_store.json"]
+    },
+    "fetch": {
+      "command": "${PYTHON}",
+      "args": ["-m", "mcp_server_fetch"],
+      "_notes": ["Fetch a URL and return clean readable text/markdown (no key needed)"]
+    },
+    "gmail": {
+      "command": "cmd",
+      "args": ["/c", "npx", "-y", "@gongrzhe/server-gmail-autoauth-mcp"],
+      "disabled": true,
+      "_notes": ["Gmail read/draft/send — first run opens a Google sign-in page; then saved locally"]
+    },
+    "gcalendar": {
+      "command": "cmd",
+      "args": ["/c", "npx", "-y", "@gongrzhe/server-calendar-autoauth-mcp"],
+      "disabled": true,
+      "_notes": ["Google Calendar create/list/update events — first run opens Google sign-in"]
+    },
+    "slack": {
+      "command": "cmd",
+      "args": ["/c", "npx", "-y", "@modelcontextprotocol/server-slack"],
+      "env": {
+        "SLACK_BOT_TOKEN": "xoxb-your-bot-token-here",
+        "SLACK_TEAM_ID": "T-EXAMPLE000"
+      },
+      "disabled": true,
+      "_notes": ["Slack channels/messages — fill SLACK_BOT_TOKEN and SLACK_TEAM_ID first"]
+    }
+  }
+}

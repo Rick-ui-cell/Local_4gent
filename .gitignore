@@ -1,0 +1,38 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Private runtime state, browser data and traces
+state/
+browser_profile/
+chrome_profile/
+screenshots/
+traces/
+memory_store.json
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.log
+worker.log*
+
+# Python environments, caches and build output
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+build/
+dist/
+*.egg-info/
+
+# Editor and OS files
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

@@ -1,0 +1,8 @@
+{
+  "name": "system-health-report",
+  "description": "Write a new Markdown system health report into a granted folder (never overwrites).",
+  "profile": "workspace",
+  "root": "{folder}",
+  "limits": {"max_steps": 15, "max_seconds": 240, "max_failures": 2},
+  "prompt": "Create a new Markdown system health report named {filename} in the granted folder. Use the diagnostic tools for real RAM, disk, CPU and network data; never invent values. Include a timestamp, the key metrics and short notes. The report must be a new .md file; never overwrite an existing file. If creation fails because the file exists or the name is not allowed, report that and stop."
+}
